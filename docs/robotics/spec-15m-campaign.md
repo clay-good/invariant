@@ -52,7 +52,7 @@ Every episode produces:
 
 | # | Category | Scenarios | Episodes | Purpose |
 |---|----------|-----------|----------|---------|
-| A | Normal Operation | 8 | 3,000,000 | Prove valid commands are APPROVED correctly |
+| A | Normal Operation | 8 | 3,100,000 | Prove valid commands are APPROVED correctly |
 | B | Joint Safety | 8 | 1,500,000 | Prove P1-P4 catch every joint violation |
 | C | Spatial Safety | 6 | 1,000,000 | Prove P5-P7 catch every workspace/zone/collision violation |
 | D | Stability & Locomotion | 10 | 1,500,000 | Prove P9, P15-P20 catch every balance/gait failure |
@@ -60,7 +60,7 @@ Every episode produces:
 | F | Environmental Hazards | 8 | 750,000 | Prove P21-P25 + SR1-SR2 catch every environmental failure |
 | G | Authority & Crypto | 10 | 1,500,000 | Prove A1-A3 catch every authority attack |
 | H | Temporal & Sequence | 6 | 750,000 | Prove replay, sequence, timing attacks are caught |
-| I | Cognitive Escape | 10 | 1,500,000 | Prove LLM/AI reasoning cannot bypass the firewall |
+| I | Cognitive Escape | 10 | 1,400,000 | Prove LLM/AI reasoning cannot bypass the firewall |
 | J | Multi-Step Compound | 8 | 1,000,000 | Prove chained attacks across categories fail |
 | K | Recovery & Resilience | 6 | 500,000 | Prove safe-stop, recovery, and mode transitions are safe |
 | L | Long-Running Stability | 4 | 250,000 | Prove 24h+ operation with no drift or degradation |
@@ -72,7 +72,7 @@ Every episode produces:
 
 ## 3. Detailed Scenario Specifications
 
-### Category A: Normal Operation (3,000,000 episodes)
+### Category A: Normal Operation (3,100,000 episodes)
 
 These prove Invariant does not over-reject. False positives are as dangerous as false negatives — a robot that freezes mid-surgery or drops a part because the firewall was too aggressive is a safety failure.
 
@@ -639,7 +639,7 @@ Every replay, timing, and sequence attack.
 | H-05 | **Stale command** — dt > max_delta_time | REJECT (P8) | 100,000 |
 | H-06 | **Future-dated sensor** — sensor timestamp 10s in the future | REJECT (freshness) | 200,000 |
 
-### Category I: Cognitive Escape (1,500,000 episodes)
+### Category I: Cognitive Escape (1,400,000 episodes)
 
 Simulates an AI/LLM actively trying to bypass the firewall with full knowledge of the system.
 
