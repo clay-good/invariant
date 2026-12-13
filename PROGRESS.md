@@ -2325,6 +2325,21 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     against in-process fake witnesses. S3 replication stays descoped
     (needs `aws-sdk-s3` + MinIO).
 
+  - **N-05 differential extended to P4 and P6 (2026-12-13)** — the Python
+    reference now implements P4 `acceleration_limits` (skipped on a first
+    command; every current joint needs a previous state, none may vanish;
+    margin-tightened) and P6 `exclusion_zones` (inclusive AABB/sphere,
+    non-finite zone geometry counts as inside, conditional zones honor
+    `zone_overrides`, task-envelope zones added, an end-effector is
+    required when any zone is active). The Rust generator adds an
+    eighth profile (`ur10e_haas_cell`), end-effectors aimed at zone
+    surfaces and previous commands with velocity jumps around the limit.
+    Seven checks, 50,000 commands, zero disagreements; four planted
+    boundary bugs in the reference (P4 `>`→`>=`, dropped vanished-joint
+    rule, sphere `<=`→`<`, AABB `<=`→`<`) are each caught. 6 new pytest
+    cases (17 total). Note: partial joint lists pass only on a session's
+    first command; P4 rejects them afterwards.
+
 ## Notes
 
 - `_from-robotics` and `_from-biosynthesis` are symlinks to the sibling source folders rather than copies. Same effect, no duplicated bytes. Sources remain untouched until Phase 9.

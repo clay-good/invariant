@@ -26,8 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `docs/robotics/spec-15m-campaign.md` must be covered by a generator or a
   registered out-of-band harness. All 106 are covered.
 - N-05 differential fuzzing: an independent Python reference validator
-  (`fuzz/reference/`) for P1/P2/P3/P5/P8, diffed against the Rust validator
-  over 50,000 seeded adversarial commands on every `cargo test` run.
+  (`fuzz/reference/`) for P1–P6 and P8, diffed against the Rust validator
+  over 50,000 seeded adversarial commands on every `cargo test` run. P4
+  (acceleration) is driven with a previous command; P6 (exclusion zones)
+  with end-effectors aimed at zone surfaces and randomized conditional-zone
+  overrides.
 
 ### Changed
 - `rand` 0.8 → 0.10 workspace-wide, required by ed25519-dalek 3 (rand_core

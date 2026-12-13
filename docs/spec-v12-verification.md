@@ -136,7 +136,7 @@ or carried forward unchanged from v11. They do not block v12 closure:
 3. **v11 5.7 / 5.8** — both DONE: property tests cover all 25 P-checks
    plus SR1/SR2 (`crates/invariant-robotics/tests/physics_property_*.rs`),
    and `crates/invariant-cli/tests/proof_loop_smoke.rs` runs the
-   end-to-end proof loop. Since 2026-12-13 P1/P2/P3/P5/P8 are also
+   end-to-end proof loop. Since 2026-12-13 P1–P6 and P8 are also
    differentially fuzzed against an independent Python reference (N-05).
 4. **Category N wire-shape rows** — CLOSED. N-04 / N-06 / N-07 are
    libFuzzer targets (`fuzz_validate_pipeline`, `fuzz_json_bomb`,
