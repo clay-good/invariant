@@ -653,7 +653,7 @@ impl KeyStore for OsKeyringStore {
 
 mod tpm;
 
-pub use tpm::{SealedKeyFile, TpmKeyStore};
+pub use tpm::{parse_pcr_list, SealedKeyFile, TpmKeyStore, MAX_PCR};
 
 // ---------------------------------------------------------------------------
 // YubiHsmKeyStore — YubiHSM 2 backend (Production / Guardian mode)

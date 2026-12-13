@@ -53,6 +53,12 @@ alice.tpm.json`, or `--key-store yubihsm --key hsm.json --key-id alice`
 key. The test harnesses (`bench`, `adversarial`, `differential`) read key
 files only.
 
+`keys generate --store tpm --tpm-pcrs 0,2,4,7` also binds the sealed key
+to boot state: it only unseals while those SHA-256 PCRs (firmware, option
+ROMs, bootloader, Secure Boot) hold their values from seal time. A
+firmware or bootloader update locks the key, so keep a backup to re-seal
+from.
+
 Validate a biosynthesis bundle:
 
 ```sh
@@ -91,7 +97,7 @@ Built-in profiles and sample inputs are in [`profiles/`](profiles/) and
 | Differential fuzzing: 50,000 adversarial commands through the Rust validator and an independent Python reference must agree | [`fuzz/reference/`](fuzz/reference/) |
 | Wire-shape attacks (grammar fuzzing, type confusion) and libFuzzer targets | [`fuzz/README.md`](fuzz/README.md) |
 | Audit replication to S3 (SigV4, resume from a sidecar object) tested against MinIO | [`crates/invariant-core/tests/s3_minio.rs`](crates/invariant-core/tests/s3_minio.rs) |
-| Key stores beyond files: OS keyring (real Keychain / keyutils), YubiHSM (MockHSM), TPM 2.0 sealed seed (two `swtpm` instances), each an opt-in feature | [`crates/invariant-core/src/keys/`](crates/invariant-core/src/keys/) |
+| Key stores beyond files: OS keyring (real Keychain / keyutils), YubiHSM (MockHSM), TPM 2.0 sealed seed, optionally bound to boot-state PCRs (two `swtpm` instances), each an opt-in feature | [`crates/invariant-core/src/keys/`](crates/invariant-core/src/keys/) |
 | Authority-chain invariants proved in Lean 4 | [`formal/`](formal/) |
 
 ## Develop
