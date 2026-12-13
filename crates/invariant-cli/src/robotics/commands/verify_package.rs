@@ -320,7 +320,7 @@ pub fn run(args: &VerifyPackageArgs) -> i32 {
 /// streaming each entry's `entry_hash` through [`MerkleAccumulator`]
 /// exactly as `assemble` / `audit verify --merkle-root` do. Returns
 /// `None` only when the log contains no parseable entries.
-fn rfc6962_root_from_log(jsonl: &str) -> Option<String> {
+pub(crate) fn rfc6962_root_from_log(jsonl: &str) -> Option<String> {
     use invariant_core::merkle::{leaf_hash, MerkleAccumulator};
     let mut acc = MerkleAccumulator::new();
     let mut any = false;

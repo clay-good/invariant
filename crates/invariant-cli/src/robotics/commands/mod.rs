@@ -2,6 +2,7 @@ pub mod adversarial;
 pub mod assemble;
 pub mod audit;
 pub mod audit_gaps;
+pub mod audit_witness;
 pub mod bench;
 pub mod campaign;
 pub mod compliance;

@@ -17,6 +17,9 @@ pub enum AuditCommand {
     Show(AuditShowArgs),
     /// Verify audit log integrity (hash chain + signatures)
     Verify(super::verify::VerifyArgs),
+    /// Publish the log's RFC 6962 Merkle root (optionally every entry) to an
+    /// external witness that countersigns its responses
+    Witness(super::audit_witness::AuditWitnessArgs),
 }
 
 #[derive(Args)]
@@ -31,6 +34,7 @@ pub fn run(args: &AuditArgs) -> i32 {
     match &args.command {
         AuditCommand::Show(show_args) => run_show(show_args),
         AuditCommand::Verify(verify_args) => super::verify::run(verify_args),
+        AuditCommand::Witness(witness_args) => super::audit_witness::run(witness_args),
     }
 }
 
