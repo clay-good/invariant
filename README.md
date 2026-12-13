@@ -59,6 +59,21 @@ ROMs, bootloader, Secure Boot) hold their values from seal time. A
 firmware or bootloader update locks the key, so keep a backup to re-seal
 from.
 
+To survive updates instead, seal under an offline ECDSA P-256 *policy
+authority*; the key then opens under any PCR policy the authority signs.
+The TPM verifies the signature; the authority's secret never touches the
+machine:
+
+```sh
+invariant keys generate --kid op --output op.tpm.json --store tpm \
+  --tpm-policy-authority authority.pub.pem
+# after each firmware / bootloader change, on the machine:
+invariant keys tpm-policy --pcrs 0,2,4,7 --output policy.bin
+openssl dgst -sha256 -sign authority.pem -out policy.sig policy.bin
+invariant keys tpm-authorize --sealed op.tpm.json --pcrs 0,2,4,7 \
+  --signature policy.sig
+```
+
 Validate a biosynthesis bundle:
 
 ```sh

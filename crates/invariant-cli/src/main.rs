@@ -6,6 +6,7 @@ mod biosynthesis;
 mod key_file;
 mod key_source;
 mod robotics;
+mod tpm_policy;
 
 #[derive(Parser)]
 #[command(
@@ -44,6 +45,11 @@ struct KeysArgs {
 enum KeysSubcommand {
     /// Generate a new Ed25519 key pair (alias for `invariant robotics keygen`).
     Generate(robotics::commands::keygen::KeygenArgs),
+    /// Print and save the current TPM PCR policy digest for the policy
+    /// authority to sign.
+    TpmPolicy(tpm_policy::TpmPolicyArgs),
+    /// Add an authority-signed PCR policy to a TPM-sealed key file.
+    TpmAuthorize(tpm_policy::TpmAuthorizeArgs),
 }
 
 fn main() {
@@ -55,6 +61,8 @@ fn main() {
         Some(Domain::Biosynthesis(a)) => biosynthesis::run(a),
         Some(Domain::Keys(a)) => match a.cmd {
             KeysSubcommand::Generate(args) => robotics::commands::keygen::run(&args),
+            KeysSubcommand::TpmPolicy(args) => tpm_policy::run_policy(&args),
+            KeysSubcommand::TpmAuthorize(args) => tpm_policy::run_authorize(&args),
         },
         Some(Domain::Completions { shell }) => {
             clap_complete::generate(
