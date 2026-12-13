@@ -178,9 +178,9 @@ const B4_MAX_WALL_CLOCK_SKEW_SECS: i64 = 300;
 /// Generate a random 128-bit session id, hex-encoded. Used as the B1
 /// `session_id` field on every audit entry the server writes.
 fn generate_session_id() -> String {
-    use rand::RngCore;
+    use rand::Rng;
     let mut bytes = [0u8; 16];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut bytes);
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
@@ -1430,7 +1430,7 @@ mod tests {
     use ed25519_dalek::SigningKey;
     use invariant_robotics::models::authority::Operation;
     use invariant_robotics::models::command::{CommandAuthority, JointState};
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use tempfile::TempDir;
     use tower::ServiceExt;
 
@@ -1443,7 +1443,7 @@ mod tests {
         watchdog_timeout_ms: u64,
         auth_token: Option<String>,
     ) -> Arc<AppState> {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         let kid = "test-serve-kid".to_string();
         let signing_key_bytes = sk.to_bytes();
@@ -2303,7 +2303,7 @@ mod tests {
     /// descriptor so that every write fails, letting us test the audit error
     /// counter and --fail-on-audit-error behaviour.
     fn make_test_state_with_failing_audit(fail_on_audit_error: bool) -> Arc<AppState> {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         let kid = "test-serve-kid".to_string();
         let signing_key_bytes = sk.to_bytes();
@@ -2574,7 +2574,7 @@ mod tests {
     // --- Rate limiting (spec-v3 §3.2) ---
 
     fn make_test_state_with_rate_limit(rate_limit_rps: u64) -> Arc<AppState> {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         let kid = "test-serve-kid".to_string();
         let signing_key_bytes = sk.to_bytes();
@@ -2774,7 +2774,7 @@ mod tests {
     fn test_check_rate_limit_unit() {
         let state = AppState {
             config: {
-                let sk = SigningKey::generate(&mut OsRng);
+                let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
                 let vk = sk.verifying_key();
                 let kid = "test".to_string();
                 let profile = invariant_robotics::profiles::load_builtin(
@@ -2788,7 +2788,7 @@ mod tests {
                 ValidatorConfig::new(profile, keys, sk, kid.clone()).unwrap()
             },
             trust_plane: false,
-            signing_key: SigningKey::generate(&mut OsRng),
+            signing_key: SigningKey::generate(&mut UnwrapErr(SysRng)),
             kid: "test".into(),
             watchdog: None,
             boot_instant: Instant::now(),
@@ -2897,7 +2897,7 @@ mod tests {
     /// `session_id` + persistent `BindingContext` already installed (matching
     /// what `run_server` does at startup).
     fn make_test_state_with_audit_to(audit_path: &std::path::Path) -> Arc<AppState> {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         let kid = "test-serve-kid".to_string();
         let signing_key_bytes = sk.to_bytes();

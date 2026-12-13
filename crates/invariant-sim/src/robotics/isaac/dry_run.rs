@@ -14,8 +14,11 @@ use invariant_robotics::models::authority::{Operation, Pca, SignedPca};
 use invariant_robotics::models::command::EndEffectorForce;
 use invariant_robotics::models::verdict::SignedVerdict;
 use invariant_robotics::validator::ValidatorConfig;
-use rand::rngs::{OsRng, StdRng};
 use rand::SeedableRng;
+use rand::{
+    rand_core::UnwrapErr,
+    rngs::{StdRng, SysRng},
+};
 use thiserror::Error;
 
 use crate::robotics::campaign::CampaignConfig;
@@ -182,7 +185,7 @@ pub fn run_dry_campaign(
         pca_vk = pca_sk.verifying_key();
         validator_sk = generate_keypair(&mut rng);
     } else {
-        let mut rng = OsRng;
+        let mut rng = UnwrapErr(SysRng);
         pca_sk = generate_keypair(&mut rng);
         pca_vk = pca_sk.verifying_key();
         validator_sk = generate_keypair(&mut rng);

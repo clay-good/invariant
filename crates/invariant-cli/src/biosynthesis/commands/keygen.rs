@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use clap::Args;
-use rand::rngs::OsRng;
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use std::path::PathBuf;
 
 #[derive(Args)]
@@ -79,7 +79,7 @@ pub fn run(args: &KeygenArgs) -> i32 {
     }
 
     // 3. Generate keypair.
-    let sk = invariant_biosynthesis::authority::crypto::generate_keypair(&mut OsRng);
+    let sk = invariant_biosynthesis::authority::crypto::generate_keypair(&mut UnwrapErr(SysRng));
     let vk = sk.verifying_key();
     let kf = crate::key_file::KeyFile {
         kid: args.kid.clone(),

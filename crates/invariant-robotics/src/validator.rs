@@ -653,7 +653,7 @@ mod tests {
     use crate::models::command::{CommandAuthority, EndEffectorPosition, JointState};
     use crate::models::profile::*;
     use invariant_core::time::Timestamp;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::BTreeSet;
 
     fn op(s: &str) -> Operation {
@@ -665,7 +665,7 @@ mod tests {
     }
 
     fn make_keypair() -> (SigningKey, VerifyingKey) {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         (sk, vk)
     }

@@ -26,7 +26,9 @@
 
 #![allow(missing_docs)]
 
-use rand::{RngCore, SeedableRng};
+use core::convert::Infallible;
+
+use rand::{Rng, SeedableRng, TryRng};
 use rand_chacha::ChaCha20Rng;
 
 /// Deterministic RNG for campaign scenarios.
@@ -51,21 +53,22 @@ impl CampaignRng {
     }
 }
 
-impl RngCore for CampaignRng {
-    fn next_u32(&mut self) -> u32 {
-        self.0.next_u32()
+// rand_core 0.10: implementing the infallible `TryRng` (Error =
+// `Infallible`) is what makes `CampaignRng` an `Rng`.
+impl TryRng for CampaignRng {
+    type Error = Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+        Ok(self.0.next_u32())
     }
 
-    fn next_u64(&mut self) -> u64 {
-        self.0.next_u64()
+    fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+        Ok(self.0.next_u64())
     }
 
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        self.0.fill_bytes(dest)
-    }
-
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand::Error> {
-        self.0.try_fill_bytes(dest)
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Infallible> {
+        self.0.fill_bytes(dest);
+        Ok(())
     }
 }
 

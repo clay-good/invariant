@@ -486,7 +486,7 @@ mod tests {
         use ed25519_dalek::SigningKey;
         use invariant_biosynthesis::models::verdict::{AuthoritySummary, SignedVerdict, Verdict};
         use invariant_core::time::Timestamp;
-        use rand::rngs::OsRng;
+        use rand::{rand_core::UnwrapErr, rngs::SysRng};
         let dir = TempDir::new().unwrap();
         let v = Verdict {
             approved: true,
@@ -504,7 +504,7 @@ mod tests {
             },
             threat_analysis: None,
         };
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let canonical = sha256_hex_json(&v).unwrap();
         use ed25519_dalek::Signer;
         let sig = sk.sign(canonical.as_bytes());
@@ -542,7 +542,7 @@ mod tests {
         use ed25519_dalek::SigningKey;
         use invariant_biosynthesis::models::verdict::{AuthoritySummary, SignedVerdict, Verdict};
         use invariant_core::time::Timestamp;
-        use rand::rngs::OsRng;
+        use rand::{rand_core::UnwrapErr, rngs::SysRng};
         let dir = TempDir::new().unwrap();
         let v = Verdict {
             approved: true,
@@ -560,7 +560,7 @@ mod tests {
             },
             threat_analysis: None,
         };
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         use ed25519_dalek::Signer;
         let sig = sk.sign(sha256_hex_json(&v).unwrap().as_bytes());
         let signed = SignedVerdict {

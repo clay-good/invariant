@@ -764,7 +764,7 @@ mod tests {
     use crate::invariants::InvariantId;
     use crate::models::bundle::{BundleAuthority, SynthesisPayload};
     use ed25519_dalek::SigningKey;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
 
     fn make_profile() -> BioProfile {
         BioProfile {
@@ -809,14 +809,14 @@ mod tests {
 
     #[test]
     fn validator_config_rejects_empty_signer_kid() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let res = ValidatorConfig::new(make_profile(), HashMap::new(), sk, String::new());
         assert!(matches!(res, Err(ValidatorError::InvalidConfig(_))));
     }
 
     #[test]
     fn validator_emits_thirty_invariant_check_results() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
                 .unwrap();
@@ -830,7 +830,7 @@ mod tests {
 
     #[test]
     fn validator_no_unimplemented_policy_when_all_invariants_real() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
                 .unwrap();
@@ -850,7 +850,7 @@ mod tests {
 
     #[test]
     fn validator_rejects_when_authority_chain_empty() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
                 .unwrap();
@@ -862,7 +862,7 @@ mod tests {
 
     #[test]
     fn validator_signs_verdict_with_configured_kid() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
                 .unwrap();
@@ -875,7 +875,7 @@ mod tests {
 
     #[test]
     fn validator_invariant_selection_disables_subset() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let mut sel = InvariantSelection::default();
         for id in InvariantId::all() {
             if matches!(
@@ -914,7 +914,7 @@ mod tests {
             peptide_signatures: vec![],
             chemical_signatures: vec![],
         };
-        let issuer = SigningKey::generate(&mut OsRng);
+        let issuer = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body, "issuer-test", &issuer);
         let bytes = serde_json::to_vec(&signed).unwrap();
         let mut keys = HashMap::new();
@@ -924,7 +924,7 @@ mod tests {
 
     #[test]
     fn validator_missing_hazard_db_is_fail_closed_by_default() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
                 .unwrap();
@@ -947,7 +947,7 @@ mod tests {
 
     #[test]
     fn validator_allow_missing_hazard_db_is_advisory() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
                 .unwrap()
@@ -968,7 +968,7 @@ mod tests {
 
     #[test]
     fn validator_screening_pass_when_no_hits() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
                 .unwrap()
@@ -989,7 +989,7 @@ mod tests {
 
     #[test]
     fn validator_screening_fail_when_hits_present() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         // Bundle DNA is "ATGCGT" -> upper "ATGCGT". Pattern "ATGCGT" hits.
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
@@ -1017,14 +1017,14 @@ mod tests {
     use crate::attestation::{sign_attested_input, AttestationVerifier};
 
     fn cfg_for_attestation_tests() -> ValidatorConfig {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into()).unwrap()
     }
 
     #[test]
     fn validator_attested_inputs_pass_verifies() {
         let cfg = cfg_for_attestation_tests();
-        let signer = SigningKey::generate(&mut OsRng);
+        let signer = SigningKey::generate(&mut UnwrapErr(SysRng));
         let mut keys = HashMap::new();
         keys.insert("att-1".into(), signer.verifying_key());
         let mut v = AttestationVerifier::new(keys);
@@ -1047,7 +1047,7 @@ mod tests {
     #[test]
     fn validator_missing_verifier_fails_closed_when_inputs_present() {
         let cfg = cfg_for_attestation_tests();
-        let signer = SigningKey::generate(&mut OsRng);
+        let signer = SigningKey::generate(&mut UnwrapErr(SysRng));
         let now = Timestamp::now();
         let input = sign_attested_input("scr", now, "n2", "{}", "att-1", &signer);
         let out = cfg
@@ -1070,7 +1070,7 @@ mod tests {
         let cfg = cfg_for_attestation_tests();
         // No trusted keys -> verification fails on UnknownKid.
         let mut v = AttestationVerifier::new(HashMap::new());
-        let signer = SigningKey::generate(&mut OsRng);
+        let signer = SigningKey::generate(&mut UnwrapErr(SysRng));
         let now = Timestamp::now();
         let input = sign_attested_input("scr", now, "n3", "{}", "att-1", &signer);
         let out = cfg
@@ -1110,7 +1110,7 @@ mod tests {
     /// and ValidationOutput::threat_analysis is None.
     #[test]
     fn threat_scorer_absent_no_check() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
                 .unwrap();
@@ -1132,7 +1132,7 @@ mod tests {
     /// in both ValidationOutput and the verdict.
     #[test]
     fn threat_scorer_below_threshold_passes() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let scorer = Arc::new(Mutex::new(ThreatScorer::with_defaults()));
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
@@ -1162,7 +1162,7 @@ mod tests {
     /// approval and the threat_analysis check fails.
     #[test]
     fn threat_scorer_above_threshold_blocks() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         // Use a scorer whose internal alert_threshold matches the validator
         // threshold so the scorer's own `alert` flag is consistent.
         let scorer_cfg = ThreatScorerConfig {
@@ -1223,7 +1223,7 @@ mod tests {
     /// component scores and the composite.
     #[test]
     fn threat_analysis_surfaces_in_output() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let scorer = Arc::new(Mutex::new(ThreatScorer::with_defaults()));
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
@@ -1260,7 +1260,7 @@ mod tests {
 
     #[test]
     fn stateful_detector_is_default_on() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
                 .unwrap();
@@ -1283,7 +1283,7 @@ mod tests {
 
     #[test]
     fn stateful_detector_can_be_disabled_for_bsl2() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         // BSL-2 profile: without_stateful_detector() succeeds.
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
@@ -1304,7 +1304,7 @@ mod tests {
 
     #[test]
     fn homology_engine_status_check_present() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg =
             ValidatorConfig::new(make_profile(), HashMap::new(), sk, "validator-key-1".into())
                 .unwrap();
@@ -1335,7 +1335,7 @@ mod tests {
 
     #[test]
     fn without_stateful_detector_rejected_for_bsl3() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let result = ValidatorConfig::new(make_bsl3_profile(), HashMap::new(), sk, "v-key".into())
             .unwrap()
             .without_stateful_detector();
@@ -1347,7 +1347,7 @@ mod tests {
 
     #[test]
     fn without_stateful_detector_allowed_for_bsl2() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let result = ValidatorConfig::new(make_profile(), HashMap::new(), sk, "v-key".into())
             .unwrap()
             .without_stateful_detector();
@@ -1360,7 +1360,7 @@ mod tests {
 
     #[test]
     fn with_stateful_detector_bypass_disables_for_bsl3() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg = ValidatorConfig::new(make_bsl3_profile(), HashMap::new(), sk, "v-key".into())
             .unwrap()
             .with_stateful_detector_bypass("testing");
@@ -1382,7 +1382,7 @@ mod tests {
 
     #[test]
     fn threat_scorer_default_on_for_bsl3() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg =
             ValidatorConfig::new(make_bsl3_profile(), HashMap::new(), sk, "v-key".into()).unwrap();
         assert!(
@@ -1393,7 +1393,7 @@ mod tests {
 
     #[test]
     fn threat_scorer_default_off_for_bsl2() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg = ValidatorConfig::new(make_profile(), HashMap::new(), sk, "v-key".into()).unwrap();
         assert!(
             cfg.threat_scorer.is_none(),
@@ -1403,7 +1403,7 @@ mod tests {
 
     #[test]
     fn without_threat_scorer_clears_for_bsl3() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg = ValidatorConfig::new(make_bsl3_profile(), HashMap::new(), sk, "v-key".into())
             .unwrap()
             .without_threat_scorer();
@@ -1415,7 +1415,7 @@ mod tests {
 
     #[test]
     fn bsl3_validator_produces_threat_analysis_by_default() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let cfg =
             ValidatorConfig::new(make_bsl3_profile(), HashMap::new(), sk, "v-key".into()).unwrap();
         let out = cfg

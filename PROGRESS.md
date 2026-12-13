@@ -2288,6 +2288,23 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     11 pytest unit cases pin the reference's reading of the spec; CI's
     python-tests job runs them. `KNOWN_GAPS` is now empty.
 
+  - **ed25519-dalek 3 / rand 0.10 migration; fuzz harness resurrected (2026-12-13)** —
+    Clears RUSTSEC-2026-0620 at the root (curve25519-dalek 4.1.3 → 5.1.0)
+    and drops the temporary `deny.toml` ignore. `rand` 0.8 → 0.10 across
+    51 files: `OsRng` → `UnwrapErr(SysRng)`, `gen_range`/`gen_bool`/`gen`
+    → `random_range`/`random_bool`/`random`, `SliceRandom` →
+    `IndexedRandom` (`choose_multiple` → `sample`), `CampaignRng` now
+    implements infallible `TryRng`, `generate_keypair<R: CryptoRng +
+    ?Sized>`. `no_threadrng.rs` extended to forbid `SysRng` and
+    `rand::rng()` so the determinism guard did not weaken with the rename.
+    All 3,276 workspace tests (incl. determinism suites) green; clippy
+    clean; `cargo deny check` ok with no ignores. **Found on the way:**
+    `fuzz/Cargo.toml` still named `invariant-core`, which has been
+    published as `invariant-protocol` since 0.0.3, so the cargo-fuzz
+    workspace (the N-04/N-06/N-07 targets) did not resolve. Fixed with a
+    `package =` alias; new CI job `fuzz-targets` runs
+    `cargo check --manifest-path fuzz/Cargo.toml --bins` on stable.
+
 ## Notes
 
 - `_from-robotics` and `_from-biosynthesis` are symlinks to the sibling source folders rather than copies. Same effect, no duplicated bytes. Sources remain untouched until Phase 9.

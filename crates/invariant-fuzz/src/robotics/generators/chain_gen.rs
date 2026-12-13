@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::SigningKey;
-use rand::Rng;
+use rand::{Rng, RngExt};
 
 use invariant_robotics::authority::crypto::sign_pca;
 use invariant_robotics::models::authority::{Operation, Pca, SignedPca};
@@ -26,7 +26,7 @@ impl ChainGenerator {
     ) -> Vec<SignedPca> {
         let ops: BTreeSet<Operation> = available_ops
             .iter()
-            .filter(|_| rng.gen_bool(0.5))
+            .filter(|_| rng.random_bool(0.5))
             .filter_map(|s| Operation::new(*s).ok())
             .collect();
 
@@ -88,7 +88,7 @@ impl ChainGenerator {
 
             // Narrow: remove a random operation for the next hop.
             if remaining.len() > 1 && i < hops - 1 {
-                let idx = rng.gen_range(0..remaining.len());
+                let idx = rng.random_range(0..remaining.len());
                 remaining.remove(idx);
             }
         }
@@ -116,7 +116,7 @@ mod tests {
     use rand::SeedableRng;
 
     fn make_sk() -> SigningKey {
-        generate_keypair(&mut rand::rngs::OsRng)
+        generate_keypair(&mut rand::rand_core::UnwrapErr(rand::rngs::SysRng))
     }
 
     #[test]

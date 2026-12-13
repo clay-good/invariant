@@ -855,7 +855,7 @@ mod tests {
 
     use base64::{engine::general_purpose::STANDARD, Engine};
     use ed25519_dalek::Signer;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::io::Write;
     use tempfile::TempDir;
 
@@ -894,7 +894,7 @@ mod tests {
     }
 
     fn keypair() -> (ed25519_dalek::SigningKey, ed25519_dalek::VerifyingKey) {
-        let sk = invariant_robotics::authority::crypto::generate_keypair(&mut OsRng);
+        let sk = invariant_robotics::authority::crypto::generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         (sk, vk)
     }

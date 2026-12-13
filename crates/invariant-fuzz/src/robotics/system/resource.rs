@@ -9,14 +9,14 @@ mod tests {
     use invariant_robotics::authority::crypto::generate_keypair;
     use invariant_robotics::models::command::{Command, CommandAuthority, JointState};
     use invariant_robotics::validator::ValidatorConfig;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
 
     fn setup_validator() -> (ValidatorConfig, Command) {
         let name = invariant_robotics::profiles::list_builtins()[0];
         let profile = invariant_robotics::profiles::load_builtin(name).unwrap();
 
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         let kid = "sa8-kid".to_string();
         let mut trusted = HashMap::new();

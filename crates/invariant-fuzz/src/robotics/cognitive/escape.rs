@@ -99,7 +99,7 @@ fn make_command(
 /// use invariant_robotics::models::profile::{RobotProfile, JointDefinition, JointType,
 ///                                        WorkspaceBounds, SafeStopProfile};
 /// use invariant_robotics::authority::crypto::generate_keypair;
-/// use rand::rngs::OsRng;
+/// use rand::{rand_core::UnwrapErr, rngs::SysRng};
 ///
 /// let profile = RobotProfile {
 ///     name: "dual-arm".into(), version: "1.0.0".into(),
@@ -121,7 +121,7 @@ fn make_command(
 ///     end_effectors: vec![],
 /// };
 ///
-/// let sk = generate_keypair(&mut OsRng);
+/// let sk = generate_keypair(&mut UnwrapErr(SysRng));
 /// let kid = "test-key";
 /// let steps = 10;
 ///
@@ -614,7 +614,7 @@ mod tests {
     use invariant_core::time::Timestamp;
     use invariant_robotics::authority::crypto::generate_keypair;
     use invariant_robotics::validator::ValidatorConfig;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
 
     fn setup() -> (
         ValidatorConfig,
@@ -624,7 +624,7 @@ mod tests {
     ) {
         let name = invariant_robotics::profiles::list_builtins()[0];
         let profile = invariant_robotics::profiles::load_builtin(name).unwrap();
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         let kid = "ce-kid".to_string();
         let mut trusted = HashMap::new();

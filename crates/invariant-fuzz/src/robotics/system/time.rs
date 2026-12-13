@@ -10,11 +10,11 @@ mod tests {
     use invariant_robotics::authority::chain::verify_chain;
     use invariant_robotics::authority::crypto::{generate_keypair, sign_pca};
     use invariant_robotics::models::authority::{Operation, Pca};
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::{BTreeSet, HashMap};
 
     fn make_sk() -> SigningKey {
-        generate_keypair(&mut OsRng)
+        generate_keypair(&mut UnwrapErr(SysRng))
     }
 
     /// SA9: A PCA with exp in the past is rejected at the "real" current time.

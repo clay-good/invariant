@@ -143,10 +143,10 @@ impl EpisodeOutput {
 ///
 /// ```
 /// use ed25519_dalek::SigningKey;
-/// use rand::rngs::OsRng;
+/// use rand::{rand_core::UnwrapErr, rngs::SysRng};
 /// use invariant_sim::robotics::episode::VerdictChainBuilder;
 ///
-/// let signing_key = SigningKey::generate(&mut OsRng);
+/// let signing_key = SigningKey::generate(&mut UnwrapErr(SysRng));
 /// let mut builder = VerdictChainBuilder::new(signing_key, "validator-key-1".to_string());
 ///
 /// // An empty chain produces an empty Vec.
@@ -172,10 +172,10 @@ impl VerdictChainBuilder {
     ///
     /// ```
     /// use ed25519_dalek::SigningKey;
-    /// use rand::rngs::OsRng;
+    /// use rand::{rand_core::UnwrapErr, rngs::SysRng};
     /// use invariant_sim::robotics::episode::VerdictChainBuilder;
     ///
-    /// let signing_key = SigningKey::generate(&mut OsRng);
+    /// let signing_key = SigningKey::generate(&mut UnwrapErr(SysRng));
     /// let builder = VerdictChainBuilder::new(signing_key, "kid-abc".to_string());
     /// assert!(builder.build().is_empty());
     /// ```
@@ -200,12 +200,12 @@ impl VerdictChainBuilder {
     /// use std::collections::HashMap;
     /// use invariant_core::time::Timestamp;
     /// use ed25519_dalek::SigningKey;
-    /// use rand::rngs::OsRng;
+    /// use rand::{rand_core::UnwrapErr, rngs::SysRng};
     /// use invariant_sim::robotics::episode::VerdictChainBuilder;
     /// use invariant_robotics::models::command::{Command, CommandAuthority};
     /// use invariant_robotics::models::verdict::{AuthoritySummary, CheckResult, SignedVerdict, Verdict};
     ///
-    /// let signing_key = SigningKey::generate(&mut OsRng);
+    /// let signing_key = SigningKey::generate(&mut UnwrapErr(SysRng));
     /// let mut builder = VerdictChainBuilder::new(signing_key, "kid".to_string());
     ///
     /// let cmd = Command {
@@ -303,10 +303,10 @@ impl VerdictChainBuilder {
     ///
     /// ```
     /// use ed25519_dalek::SigningKey;
-    /// use rand::rngs::OsRng;
+    /// use rand::{rand_core::UnwrapErr, rngs::SysRng};
     /// use invariant_sim::robotics::episode::VerdictChainBuilder;
     ///
-    /// let key = SigningKey::generate(&mut OsRng);
+    /// let key = SigningKey::generate(&mut UnwrapErr(SysRng));
     /// let builder = VerdictChainBuilder::new(key, "k".to_string());
     /// let chain = builder.build();
     /// assert!(chain.is_empty());
@@ -341,13 +341,13 @@ mod tests {
     use invariant_core::time::Timestamp;
     use invariant_robotics::models::command::{Command, CommandAuthority};
     use invariant_robotics::models::verdict::{AuthoritySummary, SignedVerdict, Verdict};
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
 
     // --- Helpers ---
 
     fn fresh_key() -> SigningKey {
-        SigningKey::generate(&mut OsRng)
+        SigningKey::generate(&mut UnwrapErr(SysRng))
     }
 
     fn make_command(seq: u64) -> Command {

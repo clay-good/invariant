@@ -56,6 +56,17 @@ jobs:
   # ---------------------------------------------------------------------------
   # Compile/lint gates (single Linux toolchain).
   # ---------------------------------------------------------------------------
+  fuzz-targets:
+    # The cargo-fuzz targets live in their own workspace (fuzz/), so the
+    # main build never compiles them. They back campaign spec IDs N-04 /
+    # N-06 / N-07; type-check them on stable so they cannot silently rot.
+    name: Fuzz targets compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo check --manifest-path fuzz/Cargo.toml --bins
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest

@@ -114,7 +114,7 @@ mod tests {
     use crate::models::verdict::AuthoritySummary;
     use base64::{engine::general_purpose::STANDARD, Engine};
     use invariant_core::time::Timestamp;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::{BTreeSet, HashMap};
 
     fn op(s: &str) -> Operation {
@@ -126,7 +126,7 @@ mod tests {
     }
 
     fn make_keypair() -> (ed25519_dalek::SigningKey, ed25519_dalek::VerifyingKey) {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         (sk, vk)
     }

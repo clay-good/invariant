@@ -107,8 +107,8 @@ pub fn run(args: &DifferentialArgs) -> i32 {
         }
     } else {
         // Generate ephemeral key for instance B.
-        use rand::rngs::OsRng;
-        let sk = invariant_robotics::authority::crypto::generate_keypair(&mut OsRng);
+        use rand::{rand_core::UnwrapErr, rngs::SysRng};
+        let sk = invariant_robotics::authority::crypto::generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         (sk, vk, "instance-b-ephemeral".to_string())
     };

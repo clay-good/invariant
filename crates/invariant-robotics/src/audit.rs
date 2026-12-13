@@ -42,7 +42,7 @@ mod tests {
     use base64::Engine;
     use ed25519_dalek::SigningKey;
     use invariant_core::time::Timestamp;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::{BTreeSet, HashMap};
 
     fn op(s: &str) -> Operation {
@@ -55,7 +55,7 @@ mod tests {
     }
 
     fn make_keypair() -> (SigningKey, ed25519_dalek::VerifyingKey) {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         (sk, vk)
     }

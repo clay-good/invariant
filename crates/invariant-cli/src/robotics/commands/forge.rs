@@ -64,7 +64,7 @@ mod tests {
     use invariant_robotics::authority::crypto::generate_keypair;
     use invariant_robotics::models::authority::{Operation, SignedPca};
     use invariant_robotics::models::command::{Command, CommandAuthority, JointState};
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
 
     fn make_cmd(ops: Vec<Operation>) -> Command {
@@ -99,7 +99,7 @@ mod tests {
     /// `SignedPca` entry (which wraps a COSE_Sign1 raw bytes blob).
     #[test]
     fn forge_authority_happy_path_produces_valid_chain() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let op = Operation::new("actuate:j1").unwrap();
         let mut cmd = make_cmd(vec![op]);
 
@@ -127,7 +127,7 @@ mod tests {
         use invariant_robotics::validator::ValidatorConfig;
         use std::collections::HashMap;
 
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         let kid = "test-kid".to_string();
 
@@ -138,7 +138,8 @@ mod tests {
         trusted.insert(kid.clone(), vk);
 
         // Use a separate signing key copy for the config (config consumes it).
-        let sk_for_config = invariant_robotics::authority::crypto::generate_keypair(&mut OsRng);
+        let sk_for_config =
+            invariant_robotics::authority::crypto::generate_keypair(&mut UnwrapErr(SysRng));
         let vk_for_config = sk_for_config.verifying_key();
         trusted.insert("config-kid".to_string(), vk_for_config);
 
@@ -166,7 +167,7 @@ mod tests {
     /// p_0 label used in trust-plane mode must also produce a parseable chain.
     #[test]
     fn forge_authority_trust_plane_p0_produces_valid_chain() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let mut cmd = make_cmd(vec![Operation::new("actuate:j1").unwrap()]);
 
         forge_authority(&mut cmd, &sk, "kid", "trust-plane").unwrap();
@@ -181,7 +182,7 @@ mod tests {
     /// both chains decode correctly.
     #[test]
     fn forge_authority_overwrites_previous_chain() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let mut cmd = make_cmd(vec![Operation::new("actuate:j1").unwrap()]);
 
         forge_authority(&mut cmd, &sk, "kid", "forge").unwrap();
@@ -201,7 +202,7 @@ mod tests {
     /// Empty required_ops produces a chain with an empty ops set.
     #[test]
     fn forge_authority_empty_ops() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let mut cmd = make_cmd(vec![]);
 
         forge_authority(&mut cmd, &sk, "kid", "forge").unwrap();

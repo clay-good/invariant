@@ -457,9 +457,9 @@ mod tests {
 
     fn create_test_key_file(dir: &std::path::Path) -> PathBuf {
         use invariant_robotics::authority::crypto::generate_keypair;
-        use rand::rngs::OsRng;
+        use rand::{rand_core::UnwrapErr, rngs::SysRng};
 
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         let kf = crate::key_file::KeyFile {
             kid: "test-profile-signer".into(),

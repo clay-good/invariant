@@ -127,12 +127,12 @@ mod tests {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use ed25519_dalek::SigningKey;
     use invariant_biosynthesis::screening::{sign_body_for_tests, HazardDatabaseBody, HazardEntry};
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::path::Path;
     use tempfile::TempDir;
 
     fn write_db(dir: &Path, dna_pattern: &str) {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let body = HazardDatabaseBody {
             schema_version: 1,
             db_version: 1,

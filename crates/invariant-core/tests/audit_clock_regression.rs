@@ -10,7 +10,7 @@
 use ed25519_dalek::SigningKey;
 use invariant_core::audit::{AuditError, AuditLogger};
 use invariant_core::models::audit::BindingContext;
-use rand::rngs::OsRng;
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -30,7 +30,7 @@ fn ctx(executor: &str, monotonic: u64) -> BindingContext {
 
 #[test]
 fn same_executor_backwards_clock_is_rejected() {
-    let sk = SigningKey::generate(&mut OsRng);
+    let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
     let sink: Vec<u8> = Vec::new();
     let mut logger: AuditLogger<Vec<u8>, Cmd, Verdict> =
         AuditLogger::new(sink, sk, "test-kid".into());
@@ -66,7 +66,7 @@ fn same_executor_backwards_clock_is_rejected() {
 
 #[test]
 fn different_executor_below_first_executors_clock_is_allowed() {
-    let sk = SigningKey::generate(&mut OsRng);
+    let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
     let sink: Vec<u8> = Vec::new();
     let mut logger: AuditLogger<Vec<u8>, Cmd, Verdict> =
         AuditLogger::new(sink, sk, "test-kid".into());
@@ -85,7 +85,7 @@ fn different_executor_below_first_executors_clock_is_allowed() {
 fn same_executor_equal_clock_is_allowed() {
     // Spec wording: reject only when monotonic_nanos is *less than* the
     // last reading. Equal is still monotonic-non-decreasing.
-    let sk = SigningKey::generate(&mut OsRng);
+    let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
     let sink: Vec<u8> = Vec::new();
     let mut logger: AuditLogger<Vec<u8>, Cmd, Verdict> =
         AuditLogger::new(sink, sk, "test-kid".into());
@@ -103,7 +103,7 @@ fn empty_binding_disables_the_check_for_legacy_callers() {
     // Legacy call sites that never install a BindingContext stamp the
     // default (empty) binding. The clock check is skipped — pre-v11-1.1
     // behaviour is preserved.
-    let sk = SigningKey::generate(&mut OsRng);
+    let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
     let sink: Vec<u8> = Vec::new();
     let mut logger: AuditLogger<Vec<u8>, Cmd, Verdict> =
         AuditLogger::new(sink, sk, "test-kid".into());

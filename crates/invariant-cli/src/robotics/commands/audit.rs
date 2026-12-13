@@ -129,7 +129,7 @@ mod tests {
     use invariant_robotics::models::verdict::{
         AuthoritySummary, CheckResult, SignedVerdict, Verdict,
     };
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
     use std::io::Write;
     use tempfile::NamedTempFile;
@@ -200,7 +200,7 @@ mod tests {
 
     /// Write `n` valid audit JSONL entries to `file` using `AuditLogger`.
     fn write_audit_entries(file: &mut NamedTempFile, n: usize) {
-        let signing_key = generate_keypair(&mut OsRng);
+        let signing_key = generate_keypair(&mut UnwrapErr(SysRng));
         let cmd = make_test_command();
         let verdict = make_test_signed_verdict(&signing_key);
 

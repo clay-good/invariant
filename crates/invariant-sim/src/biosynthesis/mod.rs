@@ -251,7 +251,7 @@ fn run_one_inner(s: &CampaignScenario, base_dir: &Path) -> Result<bool, String> 
         .map_err(|e| format!("load hazard DB {}: {e}", db_path.display()))?;
     let db_arc: Arc<dyn HazardScreener> = Arc::new(db);
 
-    let signing_key = generate_keypair(&mut rand::rngs::OsRng);
+    let signing_key = generate_keypair(&mut rand::rand_core::UnwrapErr(rand::rngs::SysRng));
     let cfg = ValidatorConfig::new(
         profile,
         HashMap::<String, VerifyingKey>::new(),
@@ -332,11 +332,11 @@ mod tests {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use ed25519_dalek::SigningKey;
     use invariant_biosynthesis::screening::{sign_body_for_tests, HazardDatabaseBody, HazardEntry};
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use tempfile::TempDir;
 
     fn write_db(dir: &Path, name: &str, dna_pattern: &str) -> (PathBuf, PathBuf) {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let body = HazardDatabaseBody {
             schema_version: 1,
             db_version: 1,

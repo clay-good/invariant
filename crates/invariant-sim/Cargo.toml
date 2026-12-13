@@ -24,7 +24,7 @@ thiserror.workspace = true
 # accept dependabot bumps to 0.9/0.10 without also bumping `rand` — the
 # rand_core trait surface changed and the call sites in this crate break.
 rand.workspace = true
-rand_chacha = "0.3"
+rand_chacha = "0.10"
 base64.workspace = true
 ed25519-dalek.workspace = true
 sha2.workspace = true

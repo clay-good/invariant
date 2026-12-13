@@ -5,7 +5,7 @@ mod tests {
 
     use crate::time::{SignedDuration, Timestamp};
     use ed25519_dalek::SigningKey;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
 
     use crate::authority::chain::{check_required_ops, link_chain_digests, verify_chain};
     use crate::authority::crypto::{
@@ -28,7 +28,7 @@ mod tests {
     }
 
     fn make_keypair() -> (SigningKey, ed25519_dalek::VerifyingKey) {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         (sk, vk)
     }
@@ -729,7 +729,7 @@ mod tests {
 
     #[test]
     fn keypair_generation_produces_valid_keys() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let claim = make_pca("test", "k", &["op:a"]);

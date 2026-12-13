@@ -446,7 +446,7 @@ mod tests {
     use invariant_robotics::models::authority::{Operation, Pca};
     use invariant_robotics::models::command::*;
     use invariant_robotics::models::profile::*;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::{BTreeSet, HashMap};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixStream;
@@ -542,12 +542,12 @@ mod tests {
 
     fn make_validator() -> (Arc<ValidatorConfig>, String) {
         let (pca_sk, pca_vk) = {
-            let sk = generate_keypair(&mut OsRng);
+            let sk = generate_keypair(&mut UnwrapErr(SysRng));
             let vk = sk.verifying_key();
             (sk, vk)
         };
         let (sign_sk, _) = {
-            let sk = generate_keypair(&mut OsRng);
+            let sk = generate_keypair(&mut UnwrapErr(SysRng));
             let vk = sk.verifying_key();
             (sk, vk)
         };

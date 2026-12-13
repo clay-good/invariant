@@ -22,7 +22,7 @@ homepage = "https://github.com/clay-good/invariant"
 
 [workspace.dependencies]
 # Crypto
-ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+ed25519-dalek = { version = "3.0", features = ["rand_core"] }
 coset = "0.4"
 sha2 = "0.11"
 
@@ -35,11 +35,10 @@ jiff = { version = "1.0", default-features = false, features = ["std"] }
 base64 = "0.23"
 
 # Core utilities
-# Pinned to 0.8: the crypto stack (ed25519-dalek 2.x, rand_chacha 0.3) is
-# built on rand_core 0.6. rand 0.9/0.10 use rand_core 0.9/0.10, which is
-# incompatible with the workspace's `OsRng`/`SigningKey::generate` call
-# sites. Do not bump without an explicit rand 0.8 -> 0.9 migration.
-rand = "0.8"
+# Must share rand_core with ed25519-dalek (3.x -> rand_core 0.10). OS
+# randomness is `rand_core::UnwrapErr(rand::rngs::SysRng)`; bump rand and
+# ed25519-dalek together.
+rand = "0.10"
 regex = "1.11"
 thiserror = "2.0"
 quick-xml = "0.42"

@@ -584,7 +584,7 @@ mod tests {
     use super::*;
     use crate::authority::crypto::generate_keypair;
     use invariant_core::time::SignedDuration;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
 
     fn make_reading(name: &str, pos: [f64; 3]) -> SensorReading {
@@ -609,7 +609,7 @@ mod tests {
 
     #[test]
     fn sign_verify_position_reading() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let reading = make_reading("left_hand", [0.3, 0.1, 1.2]);
@@ -623,7 +623,7 @@ mod tests {
 
     #[test]
     fn sign_verify_force_reading() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let reading = make_force_reading("right_hand_fts", [10.0, -5.0, 0.0]);
@@ -634,7 +634,7 @@ mod tests {
 
     #[test]
     fn sign_verify_joint_encoder() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let reading = SensorReading {
@@ -652,7 +652,7 @@ mod tests {
 
     #[test]
     fn sign_verify_com_reading() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let reading = SensorReading {
@@ -669,7 +669,7 @@ mod tests {
 
     #[test]
     fn sign_verify_grf_reading() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let reading = SensorReading {
@@ -688,7 +688,7 @@ mod tests {
 
     #[test]
     fn tampered_reading_rejected() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let reading = make_reading("left_hand", [0.3, 0.1, 1.2]);
@@ -704,8 +704,8 @@ mod tests {
 
     #[test]
     fn wrong_key_rejected() {
-        let sk = generate_keypair(&mut OsRng);
-        let wrong_sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
+        let wrong_sk = generate_keypair(&mut UnwrapErr(SysRng));
         let wrong_vk = wrong_sk.verifying_key();
 
         let reading = make_reading("sensor", [0.0, 0.0, 0.0]);
@@ -716,7 +716,7 @@ mod tests {
 
     #[test]
     fn corrupted_signature_rejected() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let reading = make_reading("sensor", [0.0, 0.0, 0.0]);
@@ -752,7 +752,7 @@ mod tests {
 
     #[test]
     fn batch_verify_all_valid() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let r1 = make_reading("sensor_a", [1.0, 0.0, 0.0]);
@@ -772,7 +772,7 @@ mod tests {
 
     #[test]
     fn batch_verify_unknown_kid_fails() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
 
         let reading = make_reading("sensor", [0.0, 0.0, 0.0]);
         let signed = sign_sensor_reading(&reading, &sk, "unknown-key").unwrap();
@@ -789,7 +789,7 @@ mod tests {
 
     #[test]
     fn batch_verify_one_tampered_fails() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let r1 = make_reading("good", [0.0, 0.0, 0.0]);
@@ -810,7 +810,7 @@ mod tests {
 
     #[test]
     fn batch_verify_stale_reading_fails() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let mut reading = make_reading("sensor", [0.0, 0.0, 0.0]);
@@ -837,7 +837,7 @@ mod tests {
 
     #[test]
     fn signed_sensor_reading_serde_round_trip() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let reading = make_reading("sensor", [1.0, 2.0, 3.0]);
         let signed = sign_sensor_reading(&reading, &sk, "k").unwrap();
 
@@ -893,7 +893,7 @@ mod tests {
 
     #[test]
     fn batch_verify_rejects_future_dated_in_batch() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let mut reading = make_reading("sensor_a", [1.0, 0.0, 0.0]);
