@@ -16,8 +16,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   queued. The queue is bounded at 10,000 entries (oldest dropped, counted,
   alerted). New CLI: `invariant robotics audit witness --log FILE --url URL
   [--receiver-key KEY] [--entries]`. Plain `http://` only, like the
-  webhook alert sink (no TLS stack in `invariant-core`). S3 replication
-  remains a stub.
+  webhook alert sink (no TLS stack in `invariant-core`).
+- S3 audit replication (spec-v11 4.2, S3 half). `S3Replicator` writes
+  queued audit entries as sequence-range objects
+  (`{prefix}/{shard}/{first:020}-{last:020}.jsonl`) and records progress in
+  a `last_replicated_sequence` sidecar object. A restarted process reads
+  the sidecar and does not re-push. Connection failures and 429/5xx are
+  retried with exponential backoff and jitter. On persistent failure the
+  queue spills to an optional local spool file, which is reloaded on the
+  next start. The in-memory queue is bounded at 10,000 entries. Requests
+  are signed with AWS Signature V4, implemented on `sha2` and pinned to
+  the RFC 4231 and AWS S3 test vectors, so no AWS SDK is added. Plain
+  `http://` only. An integration test against MinIO runs under the new
+  `replication-integration` feature, and CI runs it.
 - Wire-shape red-team harness
   (`crates/invariant-fuzz/src/robotics/protocol/wire.rs`) covering campaign
   spec IDs N-03 (grammar-based fuzzing) and N-09 (type confusion) against
@@ -33,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   overrides.
 
 ### Changed
+- `S3Replicator::new` now takes an `S3Config` (endpoint, region, bucket,
+  prefix, shard, credentials) instead of `(bucket, prefix)`; the old
+  constructor only built a stub that always returned `Unavailable`.
 - `rand` 0.8 → 0.10 workspace-wide, required by ed25519-dalek 3 (rand_core
   0.10). OS randomness is now `rand_core::UnwrapErr(rand::rngs::SysRng)`;
   `generate_keypair` takes any `R: CryptoRng + ?Sized`. The simulator's

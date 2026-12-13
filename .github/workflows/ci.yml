@@ -67,6 +67,31 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo check --manifest-path fuzz/Cargo.toml --bins
 
+  s3-integration:
+    # spec-v11 4.2: S3Replicator against a real S3-compatible store,
+    # including resume-from-sidecar across a restart.
+    name: S3 replication (MinIO)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: start MinIO
+        run: |
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=invariant -e MINIO_ROOT_PASSWORD=invariant-secret \
+            chainguard/minio server /data
+          for i in $(seq 1 30); do
+            curl -fs http://127.0.0.1:9000/minio/health/live && exit 0
+            sleep 1
+          done
+          docker logs minio
+          exit 1
+      - run: cargo test -p invariant-protocol --features replication-integration --test s3_minio
+        env:
+          INVARIANT_S3_ENDPOINT: http://127.0.0.1:9000
+          INVARIANT_S3_ACCESS_KEY: invariant
+          INVARIANT_S3_SECRET_KEY: invariant-secret
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest

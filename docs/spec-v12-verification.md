@@ -63,7 +63,7 @@ following v11/v12 rows moved:
 | v12 N-14   | PARTIAL (B1 request boundary) | **DONE**              | B2 / B3 / B4 request-boundary enforcement added — see §"What changed since v11" |
 | v11 1.2    | PARTIAL (opt-in detection)   | **DONE**              | Promoted PARTIAL → DONE on 2026-05-19. `verify_chain` now enforces the A3 predecessor binding mandatorily; new `link_chain_digests` helper auto-computes parent digests for multi-hop chain builders; six multi-hop test sites migrated. Workspace: 3 256 tests passing, 0 failures. |
 | v11 4.1    | OPEN                         | **DESCOPED → v13**     | OS keyring / TPM / YubiHSM backends still return `KeyStoreError::Unavailable`. Formally descoped 2026-05-19 per v12 §5 rationale: hardware-attached tests require physical devices; shipping production backends without the harness puts un-exercised code into the trust boundary. Structural fail-fast covered by v12 N-13. |
-| v11 4.2    | OPEN                         | **PARTIAL** (webhook witness DONE 2026-12-13; S3 still DESCOPED → v13)     | Webhook witness shipped 2026-12-13 (`WebhookWitness` + `invariant robotics audit witness`). S3 still returns `ReplicationError::Unavailable`. Formally descoped 2026-05-19: needs `aws-sdk-s3` + `reqwest` + MinIO/`httpmock` integration harness + resume-from-sidecar contract. Alert-sink half shipped under v11 4.3. |
+| v11 4.2    | OPEN                         | **DONE** (webhook witness and S3, 2026-12-13)     | Webhook witness: `WebhookWitness` + `invariant robotics audit witness`. S3: `S3Replicator` (sequence-range objects, `last_replicated_sequence` sidecar resume, backoff + jitter, spool on persistent failure, 10,000-entry bound), SigV4 over `std::net` instead of `aws-sdk-s3`/`reqwest`, `http://` only. Integration test `crates/invariant-core/tests/s3_minio.rs` (feature `replication-integration`, CI job "S3 replication (MinIO)") proves resume-from-sidecar across a restart. Alert-sink half shipped under v11 4.3. |
 
 ## What changed since v11
 
@@ -131,8 +131,10 @@ or carried forward unchanged from v11. They do not block v12 closure:
    `tpm`, `yubihsm` features need real hardware (or `swtpm`) to be
    integration-testable. Structural fail-fast already locked by v12
    N-13.
-2. **v11 4.2 S3 + webhook witness** — webhook witness DONE 2026-12-13; S3 still DESCOPED → v13. `aws-sdk-s3` +
-   `reqwest` integration-tested against MinIO + `httpmock`.
+2. **v11 4.2 S3 + webhook witness** — DONE 2026-12-13. Both halves
+   ship without an HTTP/TLS/AWS dependency (plain `http://`; terminate
+   TLS at a sidecar). S3 is integration-tested against MinIO under the
+   `replication-integration` feature.
 3. **v11 5.7 / 5.8** — both DONE: property tests cover all 25 P-checks
    plus SR1/SR2 (`crates/invariant-robotics/tests/physics_property_*.rs`),
    and `crates/invariant-cli/tests/proof_loop_smoke.rs` runs the

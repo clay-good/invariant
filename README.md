@@ -76,6 +76,7 @@ Built-in profiles and sample inputs are in [`profiles/`](profiles/) and
 | 15M-episode campaign plan: all 106 scenario IDs covered (generators or out-of-band harnesses), enforced by a test | [`docs/scenario-id-map.md`](docs/scenario-id-map.md) |
 | Differential fuzzing: 50,000 adversarial commands through the Rust validator and an independent Python reference must agree | [`fuzz/reference/`](fuzz/reference/) |
 | Wire-shape attacks (grammar fuzzing, type confusion) and libFuzzer targets | [`fuzz/README.md`](fuzz/README.md) |
+| Audit replication to S3 (SigV4, resume from a sidecar object) tested against MinIO | [`crates/invariant-core/tests/s3_minio.rs`](crates/invariant-core/tests/s3_minio.rs) |
 | Authority-chain invariants proved in Lean 4 | [`formal/`](formal/) |
 
 ## Develop
@@ -91,6 +92,11 @@ python3 -m pytest fuzz/reference isaac/tests   # needs pytest
 The N-05 differential test (`cargo test -p invariant-fuzz --test
 n05_differential`) runs the Python reference, so it needs `python3` on
 `PATH`; it is skipped locally without it and required in CI.
+
+The S3 replication test needs a live S3-compatible store; see the header
+of [`crates/invariant-core/tests/s3_minio.rs`](crates/invariant-core/tests/s3_minio.rs)
+for the MinIO command, then run it with
+`--features replication-integration`.
 
 The main crates are:
 
