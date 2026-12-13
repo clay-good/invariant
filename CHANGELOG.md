@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `invariant robotics validate-profiles --strict` enforces the deferred
+  v11 5.3 consistency rules in a form every correct profile meets:
+  - a static proximity zone must intersect the workspace (otherwise its
+    derating can never fire)
+  - collision pairs may not repeat or link a link to itself
+  - exclusion-zone, proximity-zone and end-effector names must be unique
+  The two advisories the profile cannot express (collision-pair link
+  existence, end-effectors required) are dropped, with the reasons noted.
+  All 34 built-in profiles pass.
 - TPM policy authority (`TPM2_PolicyAuthorize`), so boot-bound keys
   survive firmware updates. `TpmKeyStore::seal_with_authority` / `keys
   generate --store tpm --tpm-policy-authority authority.pub.pem` seal

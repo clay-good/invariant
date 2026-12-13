@@ -2441,6 +2441,15 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     - removing `pcrs` from the file is refused (TPM_RC_AUTH_UNAVAILABLE)
     - after a PCR extend, unseal fails with a policy failure
 
+  - **v11 5.3 strict profile rules promoted (2026-12-13)** — the
+    advisories were restated as invariants all 34 built-ins meet:
+    - static proximity zones must intersect the workspace
+    - no self or duplicate collision pairs
+    - unique zone and end-effector names
+    The ones the profile format cannot express are dropped, with the
+    reasons noted. TPM rollback revocation of signed policies
+    (`PolicyNV`) is not possible with the safe tss-esapi 7.7 API, and
+    raw FFI would break `forbid(unsafe_code)`.
   - **TPM policy authority (2026-12-13)** — sealed objects can carry
     `TPM2_PolicyAuthorize(authority)`, with the digest computed in software
     from the authority's TPM name. Each authority-signed PCR policy is
