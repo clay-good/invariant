@@ -140,6 +140,18 @@ jobs:
           TCTI: swtpm:host=127.0.0.1,port=2311
           INVARIANT_TPM_OTHER_TCTI: swtpm:host=127.0.0.1,port=2321
 
+  hmmer:
+    # HmmerHomologyEngine against a real `phmmer` (benign test proteins).
+    name: HMMER engine (phmmer)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y hmmer
+      - run: cargo test -p invariant-biosynthesis --features hmmer --lib -- homology
+        env:
+          HMMER_AVAILABLE: "1"
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
