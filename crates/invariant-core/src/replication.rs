@@ -7,7 +7,13 @@
 //! - `WitnessRecord` — data structure for Merkle root publication
 //! - `WebhookWitness` — per-entry and Merkle-root publication to an HTTP
 //!   witness that countersigns its response (spec-v11 4.2)
-//! - Stub backend for S3 (descoped; needs `aws-sdk-s3`)
+//! - `S3Replicator` — sequence-range objects plus a resume sidecar in an
+//!   S3-compatible store, signed with SigV4 (spec-v11 4.2)
+
+mod s3;
+mod sigv4;
+
+pub use s3::{S3Config, S3Replicator, S3_QUEUE_CAPACITY, S3_SIDECAR_NAME};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -250,42 +256,6 @@ impl AuditReplicator for FileReplicator {
 
     fn backend_name(&self) -> &str {
         "file"
-    }
-}
-
-// ---------------------------------------------------------------------------
-// S3Replicator — stub
-// ---------------------------------------------------------------------------
-
-/// S3 replication stub (requires `aws-sdk-s3` crate and AWS credentials).
-pub struct S3Replicator {
-    bucket: String,
-    prefix: String,
-}
-
-impl S3Replicator {
-    /// Create a new S3 replicator stub targeting the given bucket and key prefix.
-    pub fn new(bucket: String, prefix: String) -> Self {
-        Self { bucket, prefix }
-    }
-}
-
-impl AuditReplicator for S3Replicator {
-    fn replicate_entry(&mut self, _jsonl_line: &str) -> Result<(), ReplicationError> {
-        Err(ReplicationError::Unavailable {
-            reason: format!(
-                "S3 replicator not yet implemented — target: s3://{}/{}",
-                self.bucket, self.prefix
-            ),
-        })
-    }
-
-    fn flush(&mut self) -> Result<(), ReplicationError> {
-        Ok(())
-    }
-
-    fn backend_name(&self) -> &str {
-        "s3"
     }
 }
 
@@ -698,16 +668,6 @@ mod tests {
         assert_eq!(contents.lines().count(), 2);
     }
 
-    // --- S3Replicator stub ---
-
-    #[test]
-    fn s3_replicator_returns_unavailable() {
-        let mut repl = S3Replicator::new("bucket".into(), "prefix/".into());
-        assert_eq!(repl.backend_name(), "s3");
-        let err = repl.replicate_entry("test").unwrap_err();
-        assert!(matches!(err, ReplicationError::Unavailable { .. }));
-    }
-
     // --- WebhookWitness ---
 
     use std::io::{Read, Write};
@@ -763,7 +723,7 @@ mod tests {
     }
 
     /// Shares one `MemoryAlertSink` between the witness and the test.
-    struct SharedSink(Arc<crate::incident::MemoryAlertSink>);
+    pub(crate) struct SharedSink(Arc<crate::incident::MemoryAlertSink>);
     impl crate::incident::AlertSink for SharedSink {
         fn send_alert(&self, m: &str) -> Result<(), crate::incident::AlertError> {
             self.0.send_alert(m)
@@ -772,7 +732,7 @@ mod tests {
             "shared-memory"
         }
     }
-    fn shared_sink() -> (Box<SharedSink>, Arc<crate::incident::MemoryAlertSink>) {
+    pub(crate) fn shared_sink() -> (Box<SharedSink>, Arc<crate::incident::MemoryAlertSink>) {
         let inner = Arc::new(crate::incident::MemoryAlertSink::new());
         (Box::new(SharedSink(Arc::clone(&inner))), inner)
     }

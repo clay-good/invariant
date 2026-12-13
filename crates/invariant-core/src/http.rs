@@ -1,5 +1,6 @@
-//! Minimal blocking HTTP/1.1 POST over `std::net`, shared by the webhook
-//! alert sink (`incident`) and the webhook witness (`replication`).
+//! Minimal blocking HTTP/1.1 client over `std::net`, shared by the webhook
+//! alert sink (`incident`), the webhook witness and the S3 replicator
+//! (`replication`).
 //!
 //! `invariant-core` deliberately carries no HTTP or TLS stack (spec §4.2
 //! dependency policy), so only `http://` is supported; terminate TLS at a
@@ -13,7 +14,7 @@ use std::time::Duration;
 /// Upper bound on a response (status line, headers and body).
 pub(crate) const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 
-/// Why a POST could not be made or completed.
+/// Why a request could not be made or completed.
 #[derive(Debug)]
 pub(crate) enum HttpError {
     /// The URL can never work (unsupported scheme, bad port, empty host).
@@ -28,6 +29,17 @@ pub(crate) struct HttpUrl {
     pub host: String,
     pub port: u16,
     pub path: String,
+}
+
+impl HttpUrl {
+    /// The `Host` header value: `host`, or `host:port` off port 80.
+    pub fn host_header(&self) -> String {
+        if self.port == 80 {
+            self.host.clone()
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
 }
 
 /// A response: status code, headers (names lowercased), raw body.
@@ -97,20 +109,51 @@ pub(crate) fn post_json(
     label: &str,
 ) -> Result<HttpResponse, HttpError> {
     let parsed = parse_http_url(url, label)?;
-    let host_header = if parsed.port == 80 {
-        parsed.host.clone()
-    } else {
-        format!("{}:{}", parsed.host, parsed.port)
-    };
-    let request = format!(
-        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n\
-         Content-Length: {}\r\nUser-Agent: invariant-{label}/1.0\r\n\
-         Connection: close\r\n\r\n{}",
+    request(
+        "POST",
+        &parsed,
+        &[("Content-Type", "application/json")],
+        body.as_bytes(),
+        timeout,
+        label,
+        MAX_RESPONSE_BYTES,
+    )
+}
+
+/// Send one request to `parsed` and read the whole response. `headers` are
+/// sent as given after `Host`; `Content-Length`, `User-Agent` and
+/// `Connection: close` are added. The response is capped at `max_response`
+/// bytes.
+pub(crate) fn request(
+    method: &str,
+    parsed: &HttpUrl,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    timeout: Duration,
+    label: &str,
+    max_response: usize,
+) -> Result<HttpResponse, HttpError> {
+    let url = format!("http://{}{}", parsed.host_header(), parsed.path);
+    let mut head = format!(
+        "{method} {} HTTP/1.1\r\nHost: {}\r\n",
         parsed.path,
-        host_header,
-        body.len(),
-        body,
+        parsed.host_header()
     );
+    for (name, value) in headers {
+        if name.contains(['\r', '\n', ':']) || value.contains(['\r', '\n']) {
+            return Err(HttpError::Unsupported(format!(
+                "{label}: header {name:?} contains a line break or colon"
+            )));
+        }
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str(&format!(
+        "Content-Length: {}\r\nUser-Agent: invariant-{label}/1.0\r\n\
+         Connection: close\r\n\r\n",
+        body.len()
+    ));
+    let mut request = head.into_bytes();
+    request.extend_from_slice(body);
 
     let delivery = |what: String| HttpError::Delivery(format!("{label}: {what}"));
     let addr = (parsed.host.as_str(), parsed.port)
@@ -135,17 +178,17 @@ pub(crate) fn post_json(
         .and_then(|_| stream.set_read_timeout(Some(timeout)))
         .map_err(|e| delivery(format!("set timeout failed: {e}")))?;
     stream
-        .write_all(request.as_bytes())
+        .write_all(&request)
         .map_err(|e| delivery(format!("write failed: {e}")))?;
 
     let mut raw = Vec::new();
     stream
-        .take(MAX_RESPONSE_BYTES as u64 + 1)
+        .take(max_response as u64 + 1)
         .read_to_end(&mut raw)
         .map_err(|e| delivery(format!("read failed: {e}")))?;
-    if raw.len() > MAX_RESPONSE_BYTES {
+    if raw.len() > max_response {
         return Err(delivery(format!(
-            "response from {url} exceeds {MAX_RESPONSE_BYTES} bytes"
+            "response from {url} exceeds {max_response} bytes"
         )));
     }
     parse_response(&raw).ok_or_else(|| {

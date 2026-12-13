@@ -2340,6 +2340,28 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     cases (17 total). Note: partial joint lists pass only on a session's
     first command; P4 rejects them afterwards.
 
+  - **S3 audit replication — spec-v11 4.2 S3 half (2026-12-13)** —
+    `S3Replicator` in [crates/invariant-core/src/replication/s3.rs](crates/invariant-core/src/replication/s3.rs)
+    replaces the stub. Flush writes `{prefix}/{shard}/{first:020}-{last:020}.jsonl`
+    per batch (default 1,000 entries), then the
+    `last_replicated_sequence` sidecar; the first flush (or `resume()`)
+    reads the sidecar and skips entries at or below it. A crash between
+    the two writes re-sends the same range under the same key. 429/5xx
+    and connection failures are retried (5 attempts, 200 ms base,
+    exponential + jitter); other statuses fail at once with the S3 error
+    code. Persistent failure spills the queue to an optional spool file
+    (atomic rename), alerts and returns `DeliveryFailed`; the spool is
+    merged back (sorted, de-duplicated) on the next start. Signing is
+    SigV4 in [crates/invariant-core/src/replication/sigv4.rs](crates/invariant-core/src/replication/sigv4.rs)
+    on `sha2`, pinned to RFC 4231 HMAC vectors and the AWS S3 GET/PUT
+    examples. `http.rs` gained a general `request()`. 12 unit tests
+    against an in-process fake S3 that recomputes every signature and
+    payload hash; `tests/s3_minio.rs` (feature `replication-integration`)
+    passed against a local MinIO, including resume across a restart, and
+    a wrong secret got `403 SignatureDoesNotMatch` from MinIO. CI job
+    "S3 replication (MinIO)" runs it. Docker Hub's `minio/minio` no
+    longer resolves, so CI uses `chainguard/minio`. v11 4.2 is DONE.
+
 ## Notes
 
 - `_from-robotics` and `_from-biosynthesis` are symlinks to the sibling source folders rather than copies. Same effect, no duplicated bytes. Sources remain untouched until Phase 9.
