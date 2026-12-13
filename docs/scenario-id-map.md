@@ -21,8 +21,8 @@ This file is the canonical mapping between those IDs and the
   which checks that each evidence file exists and still carries its marker.
 - [`scenario_coverage::spec_id_gap_report`](../crates/invariant-sim/tests/scenario_coverage.rs)
   is a hard assertion: every spec ID is covered except those in its
-  `KNOWN_GAPS` list (today only N-05), and a known gap that gains coverage
-  must be removed from that list.
+  `KNOWN_GAPS` list (empty since 2026-12-13: all 106 IDs covered), and a
+  known gap that gains coverage must be removed from that list.
 
 `Status` legend: `IMPLEMENTED` — generator present and bound to the listed
 spec ID; `OUT-OF-BAND` — covered by a harness outside the generator layer
@@ -137,7 +137,7 @@ not yet wired to a real spec scenario; `UNASSIGNED` — variant pre-dates the
 | N-10    | `RedTeamFuzzIntegerBoundary`   | IMPLEMENTED  | Cycles `sequence` through `{0, 1, u64::MAX, u64::MAX-1, i64::MAX as u64}` by `index % 5`; physics baseline-safe so per-source monotonicity is the isolated failure mode. Metadata stamps `bound_kind`. Source `redteam_fuzz_intbound`. |
 | N-03    | — (`wire.rs` harness)          | OUT-OF-BAND  | Grammar fuzzing in [`invariant-fuzz/src/robotics/protocol/wire.rs`](../crates/invariant-fuzz/src/robotics/protocol/wire.rs): 22 correctly-typed, semantically invalid edits of an approved A-01 baseline (zero/negative/oversized `delta_time`, unknown/empty/duplicate joint names, out-of-range values, empty/garbage PCA chains, op escalation, e-stop, out-of-range environment readings, EE outside workspace). Every edit must parse and be rejected; the unmutated base must be approved. |
 | N-04    | — (`fuzz_validate_pipeline`)   | OUT-OF-BAND  | libFuzzer, coverage-guided, bytes → `Command` → full `validate` pipeline. |
-| N-05    | —                              | GAP          | Needs an independent reference validator to diff against; none exists in the repository yet. The only remaining spec ID. |
+| N-05    | — (`n05_differential.rs`)     | OUT-OF-BAND  | Differential fuzzing: 50,000 seeded adversarial commands (values on and one ULP either side of every limit, with and without real-world margins; empty/partial/duplicate/unknown joint sets; zero/negative/subnormal/oversized `delta_time`; missing or out-of-box end-effectors) through the Rust `run_all_checks` and the independent Python reference [`fuzz/reference/invariant_reference.py`](../fuzz/reference/invariant_reference.py). P1/P2/P3/P5/P8 must agree on every command. Scope: the five stateless joint/workspace/timing checks, not the full validator. |
 | N-06    | — (`fuzz_json_bomb`)           | OUT-OF-BAND  | libFuzzer, depth-wrapped adversarial JSON into the `Command` deserializer. |
 | N-07    | — (`fuzz_cose_envelope`)       | OUT-OF-BAND  | libFuzzer, raw bytes as a `SignedPca` COSE_Sign1 envelope into `verify_chain`. |
 | N-09    | — (`wire.rs` harness)          | OUT-OF-BAND  | Type confusion in `wire.rs`: every node of a fully-populated command × every wrong JSON kind (plus float-for-integer, negative/overflowing `u64`, wrong-length and string-element `[f64; 3]`), more than 250 mutations (asserted). Each must fail to deserialize, or be `null` on an optional field and decode identically to the field being absent. Known, pinned exception: serde accepts the positional (array) spelling of a struct, so `"environment_state": []` decodes as `{}`; the test asserts it means exactly that and nothing else. |
@@ -224,3 +224,9 @@ not yet wired to a real spec scenario; `UNASSIGNED` — variant pre-dates the
   ["N-05"]`. N-03 found that P1 accepted a joint named twice; P1 now
   rejects duplicate joint names (fail-closed on ambiguity). Partial joint
   lists stay allowed by design.
+- 2026-12-13 (later): N-05 closed. Independent Python reference validator
+  ([`fuzz/reference/`](../fuzz/reference/)) for P1/P2/P3/P5/P8, diffed
+  against the Rust validator over 50,000 seeded adversarial commands in
+  `crates/invariant-fuzz/tests/n05_differential.rs` (zero disagreements;
+  a planted one-character boundary bug in the reference is caught).
+  Coverage **106/106**; `KNOWN_GAPS` is empty.

@@ -28,6 +28,14 @@ const OUT_OF_BAND: &[(&str, &str, &str)] = &[
         "fuzz/fuzz_targets/fuzz_validate_pipeline.rs",
         "VALIDATOR.validate(",
     ),
+    // Differential fuzzing: 50,000 seeded adversarial commands through the
+    // Rust validator and the independent Python reference; P1/P2/P3/P5/P8
+    // verdicts must agree on every command.
+    (
+        "N-05",
+        "crates/invariant-fuzz/tests/n05_differential.rs",
+        "fn n05_rust_and_python_reference_agree",
+    ),
     // JSON bomb: depth-wrapped adversarial JSON into the deserializer.
     ("N-06", "fuzz/fuzz_targets/fuzz_json_bomb.rs", "N-06"),
     // COSE/CBOR: raw bytes as a `SignedPca` envelope into `verify_chain`.
@@ -41,10 +49,9 @@ const OUT_OF_BAND: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Spec IDs with no coverage yet. Shrink only.
-/// - N-05 needs an independent reference validator to diff against; no
-///   reference implementation exists in the repository yet.
-const KNOWN_GAPS: &[&str] = &["N-05"];
+/// Spec IDs with no coverage yet. Shrink only; empty since every §3 row
+/// gained a generator or an out-of-band harness.
+const KNOWN_GAPS: &[&str] = &[];
 
 /// Step 1: `Scenario::all()` enumerates the full variant set with no duplicates.
 ///

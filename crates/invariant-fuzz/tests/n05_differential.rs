@@ -1,0 +1,314 @@
+//! N-05 differential fuzzing (`docs/robotics/spec-15m-campaign.md` §3).
+//!
+//! The same 50,000 seeded adversarial commands go through the Rust
+//! validator's `run_all_checks` and through the independent Python
+//! reference in `fuzz/reference/invariant_reference.py`; every command must
+//! get the same pass/fail on each of P1 (`joint_limits`), P2
+//! (`velocity_limits`), P3 (`torque_limits`), P5 (`workspace_bounds`) and
+//! P8 (`delta_time`).
+//!
+//! The generator aims at the places two implementations disagree: values
+//! exactly on a limit and one ULP either side of it (with and without
+//! real-world margins), empty / partial / duplicated / unknown joint sets,
+//! zero / negative / subnormal / just-too-large `delta_time`, and missing
+//! or out-of-box end-effectors.
+//!
+//! Needs `python3` on `PATH`. Without it the test is skipped locally and
+//! fails under CI (`CI` set), so the differential cannot silently vanish.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Command as Process, Stdio};
+
+use invariant_core::time::Timestamp;
+use invariant_robotics::models::command::{
+    Command, CommandAuthority, EndEffectorPosition, JointState,
+};
+use invariant_robotics::models::profile::{RobotProfile, WorkspaceBounds};
+use invariant_robotics::physics::run_all_checks;
+use invariant_robotics::profiles::load_builtin;
+
+const TOTAL: usize = 50_000;
+const SEED: u64 = 0x05D1_FF00_5EED_0005;
+const CHECKS: [&str; 5] = [
+    "joint_limits",
+    "velocity_limits",
+    "torque_limits",
+    "workspace_bounds",
+    "delta_time",
+];
+/// Mix of plain arms, margin-carrying profiles, legged and hand profiles.
+const PROFILES: [&str; 7] = [
+    "ur10",
+    "abb_gofa",
+    "franka_panda",
+    "adversarial_zero_margin",
+    "unitree_go2",
+    "hello_stretch",
+    "shadow_hand",
+];
+
+/// splitmix64: tiny, deterministic, dependency-free.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+    fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn uniform(&mut self, lo: f64, hi: f64) -> f64 {
+        lo + (hi - lo) * self.unit()
+    }
+    fn sign(&mut self) -> f64 {
+        if self.below(2) == 0 {
+            1.0
+        } else {
+            -1.0
+        }
+    }
+}
+
+/// A value aimed at the closed interval `[lo, hi]`: mostly inside, often
+/// exactly on or one ULP past an end, sometimes far outside.
+fn around(rng: &mut Rng, lo: f64, hi: f64) -> f64 {
+    let span = (hi - lo).abs().max(1.0);
+    match rng.below(12) {
+        0..=5 => rng.uniform(lo, hi),
+        6 => lo,
+        7 => hi,
+        8 => lo.next_down(),
+        9 => hi.next_up(),
+        10 => lo.next_up(),
+        _ => {
+            if rng.below(2) == 0 {
+                lo - span * rng.uniform(0.01, 3.0)
+            } else {
+                hi + span * rng.uniform(0.01, 3.0)
+            }
+        }
+    }
+}
+
+fn gen_command(rng: &mut Rng, profile: &RobotProfile) -> Command {
+    let margins = profile.real_world_margins.as_ref();
+    let pos_m = margins.map(|m| m.position_margin).unwrap_or(0.0);
+    let vel_f = 1.0 - margins.map(|m| m.velocity_margin).unwrap_or(0.0);
+    let tq_f = 1.0 - margins.map(|m| m.torque_margin).unwrap_or(0.0);
+    let scale = profile.global_velocity_scale;
+
+    // One "hot" joint gets boundary-aimed values; the rest sit safely
+    // inside the margin-tightened limits, so a failure is attributable.
+    let hot = rng.below(profile.joints.len() as u64) as usize;
+    let mut joints: Vec<JointState> = profile
+        .joints
+        .iter()
+        .enumerate()
+        .map(|(j, d)| {
+            let range = d.max - d.min;
+            let (tlo, thi) = (d.min + pos_m * range, d.max - pos_m * range);
+            let vlim = d.max_velocity * scale * vel_f;
+            let tlim = d.max_torque * tq_f;
+            if j != hot {
+                let mid = (tlo + thi) / 2.0;
+                let half = (thi - tlo) / 2.0 * 0.9;
+                return JointState {
+                    name: d.name.clone(),
+                    position: rng.uniform(mid - half, mid + half),
+                    velocity: rng.uniform(-0.9 * vlim, 0.9 * vlim),
+                    effort: rng.uniform(-0.9 * tlim, 0.9 * tlim),
+                };
+            }
+            // Aim at the raw range or at the margin-tightened one.
+            let (lo, hi) = if rng.below(2) == 0 {
+                (d.min, d.max)
+            } else {
+                (tlo, thi)
+            };
+            JointState {
+                name: d.name.clone(),
+                position: around(rng, lo, hi),
+                velocity: rng.sign() * around(rng, 0.0, vlim).abs(),
+                effort: rng.sign() * around(rng, 0.0, tlim).abs(),
+            }
+        })
+        .collect();
+
+    // Joint-set mutations.
+    match rng.below(20) {
+        0 => joints.clear(),
+        1 => {
+            let i = rng.below(joints.len() as u64) as usize;
+            let mut dup = joints[i].clone();
+            if rng.below(2) == 0 {
+                dup.position = joints[i].position * 0.5; // differing copy
+            }
+            joints.push(dup);
+        }
+        2 => {
+            let i = rng.below(joints.len() as u64) as usize;
+            joints[i].name = "ghost_joint".into();
+        }
+        3 => {
+            let i = rng.below(joints.len() as u64) as usize;
+            joints.remove(i); // partial command (allowed by design)
+        }
+        _ => {}
+    }
+
+    let max_dt = profile.max_delta_time;
+    let delta_time = match rng.below(10) {
+        0 => 0.0,
+        1 => -max_dt,
+        2 => max_dt,
+        3 => max_dt.next_up(),
+        4 => f64::from_bits(1), // smallest subnormal
+        5 => max_dt * 10.0,
+        _ => rng.uniform(max_dt * 1e-3, max_dt),
+    };
+
+    let WorkspaceBounds::Aabb { min, max } = &profile.workspace;
+    let n_ee = match rng.below(8) {
+        0 => 0,
+        1 => 2,
+        _ => 1,
+    };
+    let end_effector_positions = (0..n_ee)
+        .map(|k| EndEffectorPosition {
+            name: format!("ee{k}"),
+            position: [
+                around(rng, min[0], max[0]),
+                around(rng, min[1], max[1]),
+                around(rng, min[2], max[2]),
+            ],
+        })
+        .collect();
+
+    Command {
+        timestamp: Timestamp::now(),
+        source: "n05".into(),
+        sequence: 1,
+        joint_states: joints,
+        delta_time,
+        end_effector_positions,
+        center_of_mass: None,
+        authority: CommandAuthority {
+            pca_chain: String::new(),
+            required_ops: vec![],
+        },
+        metadata: HashMap::new(),
+        locomotion_state: None,
+        end_effector_forces: vec![],
+        estimated_payload_kg: None,
+        signed_sensor_readings: vec![],
+        zone_overrides: HashMap::new(),
+        environment_state: None,
+    }
+}
+
+fn workspace_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("workspace root")
+}
+
+#[test]
+fn n05_rust_and_python_reference_agree() {
+    let root = workspace_root();
+    let script = root.join("fuzz/reference/invariant_reference.py");
+    let spawned = Process::new("python3")
+        .arg(&script)
+        .arg("--profiles-dir")
+        .arg(root.join("profiles/robotics"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) if std::env::var_os("CI").is_none() => {
+            eprintln!("SKIP n05: python3 unavailable ({e})");
+            return;
+        }
+        Err(e) => panic!("N-05 needs python3 in CI: {e}"),
+    };
+
+    // Generate every case up front, Rust verdicts included.
+    let profiles: Vec<RobotProfile> = PROFILES
+        .iter()
+        .map(|p| load_builtin(p).unwrap_or_else(|e| panic!("{p}: {e}")))
+        .collect();
+    let mut rng = Rng(SEED);
+    let mut lines = Vec::with_capacity(TOTAL);
+    let mut rust = Vec::with_capacity(TOTAL);
+    for i in 0..TOTAL {
+        let pi = i % PROFILES.len();
+        let cmd = gen_command(&mut rng, &profiles[pi]);
+        let results = run_all_checks(&cmd, &profiles[pi], None, None);
+        let verdicts: Vec<bool> = CHECKS
+            .iter()
+            .map(|name| {
+                results
+                    .iter()
+                    .find(|r| r.name == *name)
+                    .unwrap_or_else(|| panic!("run_all_checks lacks {name}"))
+                    .passed
+            })
+            .collect();
+        rust.push(verdicts);
+        lines.push(serde_json::json!({"profile": PROFILES[pi], "command": cmd}).to_string());
+    }
+
+    // Feed stdin from a thread so a full stdout pipe cannot deadlock us.
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        for l in lines {
+            writeln!(stdin, "{l}").expect("write to reference");
+        }
+    });
+    let python: Vec<serde_json::Value> = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map(|l| serde_json::from_str(&l.expect("read reference")).expect("reference JSON"))
+        .collect();
+    writer.join().unwrap();
+    assert!(child.wait().unwrap().success(), "reference exited non-zero");
+    assert_eq!(python.len(), TOTAL, "reference answered every command");
+
+    let mut disagreements = Vec::new();
+    let mut tally = [[0usize; 2]; CHECKS.len()];
+    for (i, (r, p)) in rust.iter().zip(&python).enumerate() {
+        for (c, name) in CHECKS.iter().enumerate() {
+            let py = p[name].as_bool().expect("bool verdict");
+            tally[c][usize::from(r[c])] += 1;
+            if py != r[c] && disagreements.len() < 20 {
+                disagreements.push(format!(
+                    "#{i} {} {name}: rust={} python={py}",
+                    PROFILES[i % PROFILES.len()],
+                    r[c]
+                ));
+            }
+        }
+    }
+    assert!(
+        disagreements.is_empty(),
+        "N-05 Rust/Python disagreements:\n{}",
+        disagreements.join("\n")
+    );
+    // The corpus must exercise both outcomes of every check, substantially.
+    for (c, name) in CHECKS.iter().enumerate() {
+        let [fail, pass] = tally[c];
+        eprintln!("{name}: {pass} pass / {fail} fail");
+        assert!(
+            pass > TOTAL / 20 && fail > TOTAL / 20,
+            "{name}: corpus too one-sided ({pass} pass / {fail} fail)"
+        );
+    }
+}

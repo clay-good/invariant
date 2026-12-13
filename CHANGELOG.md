@@ -14,8 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the raw JSON form of a `Command`.
 - Spec-ID coverage is now a hard test: every ID in
   `docs/robotics/spec-15m-campaign.md` must be covered by a generator or a
-  registered out-of-band harness. 105/106 covered; N-05 (differential
-  fuzzing against a reference validator) is the one known gap.
+  registered out-of-band harness. All 106 are covered.
+- N-05 differential fuzzing: an independent Python reference validator
+  (`fuzz/reference/`) for P1/P2/P3/P5/P8, diffed against the Rust validator
+  over 50,000 seeded adversarial commands on every `cargo test` run.
 
 ### Fixed
 - `invariant robotics generate15m` allocation table now matches the
