@@ -15,7 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `TpmKeyStore::pcr_policy_digest` / `keys tpm-policy` produce the digest
   to sign (`openssl dgst -sha256 -sign`), and
   `TpmKeyStore::authorize_policy` / `keys tpm-authorize` append the
-  signature. At open, each signed policy is tried newest first: PolicyPCR,
+  signature. Each sealed key carries its own `policyRef`
+  (`SHA-256("invariant/tpm-policy-ref/v1\0" || kid)`), and `tpm-policy
+  --sealed` writes the digest followed by that ref, so a signature for one
+  key cannot open another sealed to the same authority. At open, each
+  signed policy is tried newest first: PolicyPCR,
   `TPM2_VerifySignature` by the TPM, then PolicyAuthorize. No new crypto
   dependency; the authority's secret never touches the machine.
 - `invariant biosynthesis calibrate-homology --panel panel.json

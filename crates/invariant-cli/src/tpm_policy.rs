@@ -8,7 +8,8 @@
 //! invariant keys generate --kid op --output op.tpm.json --store tpm \
 //!   --tpm-policy-authority authority.pub.pem
 //! # on the machine, after every firmware / bootloader change
-//! invariant keys tpm-policy --pcrs 0,2,4,7 --output policy.bin
+//! invariant keys tpm-policy --sealed op.tpm.json --pcrs 0,2,4,7 \
+//!   --output policy.bin
 //! openssl dgst -sha256 -sign authority.pem -out policy.sig policy.bin
 //! invariant keys tpm-authorize --sealed op.tpm.json --pcrs 0,2,4,7 \
 //!   --signature policy.sig
@@ -21,10 +22,15 @@ use invariant_core::keys::{parse_pcr_list, TpmKeyStore};
 
 #[derive(Args)]
 pub struct TpmPolicyArgs {
+    /// TPM-sealed key file created with `--tpm-policy-authority`; its
+    /// `policyRef` scopes the signature to this key.
+    #[arg(long, value_name = "FILE")]
+    pub sealed: PathBuf,
     /// SHA-256 PCRs, e.g. `0,2,4,7`.
     #[arg(long, value_name = "PCRS")]
     pub pcrs: String,
-    /// Write the raw 32-byte policy digest here (the file to sign).
+    /// Write the bytes to sign here: the 32-byte PCR policy digest followed
+    /// by the key's `policyRef`.
     #[arg(long, value_name = "FILE")]
     pub output: PathBuf,
 }
@@ -43,16 +49,16 @@ pub struct TpmAuthorizeArgs {
     pub signature: PathBuf,
 }
 
-/// Print the current PCR policy digest (hex) and write it to `--output`.
+/// Print the bytes to sign (hex) and write them to `--output`.
 pub fn run_policy(args: &TpmPolicyArgs) -> i32 {
     let result = parse_pcr_list(&args.pcrs)
-        .and_then(|pcrs| TpmKeyStore::pcr_policy_digest(&pcrs, None))
+        .and_then(|pcrs| TpmKeyStore::policy_to_sign(&args.sealed, &pcrs, None))
         .map_err(|e| e.to_string())
         .and_then(|digest| {
             if args.output.exists() {
                 return Err(format!("{} exists", args.output.display()));
             }
-            std::fs::write(&args.output, digest)
+            std::fs::write(&args.output, &digest)
                 .map_err(|e| format!("write {}: {e}", args.output.display()))?;
             Ok(digest)
         });
@@ -102,6 +108,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("p.bin");
         let bad_pcrs = TpmPolicyArgs {
+            sealed: dir.path().join("missing.json"),
             pcrs: "0,99".into(),
             output: out.clone(),
         };
@@ -167,11 +174,12 @@ mod tests {
         assert!(crate::key_source::load_signer("tpm", &p("op.tpm.json"), None).is_err());
 
         let policy = TpmPolicyArgs {
+            sealed: p("op.tpm.json"),
             pcrs: "23".into(),
             output: p("policy.bin"),
         };
         assert_eq!(run_policy(&policy), 0);
-        assert_eq!(std::fs::read(p("policy.bin")).unwrap().len(), 32);
+        assert_eq!(std::fs::read(p("policy.bin")).unwrap().len(), 64);
         assert_eq!(run_policy(&policy), 2, "refuses to overwrite");
         openssl(&[
             "dgst",

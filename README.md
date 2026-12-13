@@ -60,7 +60,9 @@ firmware or bootloader update locks the key, so keep a backup to re-seal
 from.
 
 To survive updates instead, seal under an offline ECDSA P-256 *policy
-authority*; the key then opens under any PCR policy the authority signs.
+authority*; the key then opens under any PCR policy the authority signs
+for that key (each sealed key has its own `policyRef`, so one authority
+can serve many keys without a signature for one opening another).
 The TPM verifies the signature; the authority's secret never touches the
 machine:
 
@@ -68,7 +70,7 @@ machine:
 invariant keys generate --kid op --output op.tpm.json --store tpm \
   --tpm-policy-authority authority.pub.pem
 # after each firmware / bootloader change, on the machine:
-invariant keys tpm-policy --pcrs 0,2,4,7 --output policy.bin
+invariant keys tpm-policy --sealed op.tpm.json --pcrs 0,2,4,7 --output policy.bin
 openssl dgst -sha256 -sign authority.pem -out policy.sig policy.bin
 invariant keys tpm-authorize --sealed op.tpm.json --pcrs 0,2,4,7 \
   --signature policy.sig
