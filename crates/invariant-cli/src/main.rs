@@ -4,6 +4,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 
 mod biosynthesis;
 mod key_file;
+mod key_source;
 mod robotics;
 
 #[derive(Parser)]

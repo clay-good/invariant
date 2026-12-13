@@ -130,7 +130,8 @@ or carried forward unchanged from v11. They do not block v12 closure:
 1. **v11 4.1 hardware-backed key stores** — DONE 2026-12-13:
    `os-keyring` (real Keychain / keyutils), `yubihsm` (MockHSM plus an
    env-gated hardware test), `tpm` (sealed seed, `swtpm` in CI). All
-   three are opt-in features; default builds are unchanged. Structural fail-fast already locked by v12
+   three are opt-in features; default builds are unchanged. `robotics
+   validate --key-store` signs with any of them. Structural fail-fast already locked by v12
    N-13.
 2. **v11 4.2 S3 + webhook witness** — DONE 2026-12-13. Both halves
    ship without an HTTP/TLS/AWS dependency (plain `http://`; terminate

@@ -114,10 +114,12 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test -p invariant-protocol --features yubihsm-mockhsm --lib -- keys
+      - run: cargo clippy -p invariant-firewall --all-targets --features yubihsm -- -D warnings
 
   tpm:
     # spec-v11 4.1: TpmKeyStore seals an Ed25519 seed to a software TPM
-    # (swtpm); a second swtpm must refuse to unseal it.
+    # (swtpm); a second swtpm must refuse to unseal it. One test at a time:
+    # a bare swtpm has no resource manager and only 3 transient object slots.
     name: TPM (swtpm)
     runs-on: ubuntu-latest
     steps:
@@ -135,6 +137,7 @@ jobs:
       - run: >-
           cargo test -p invariant-protocol -p invariant-firewall
           --features invariant-protocol/tpm,invariant-firewall/tpm --lib -- tpm
+          --test-threads=1
         env:
           TPM_AVAILABLE: "1"
           TCTI: swtpm:host=127.0.0.1,port=2311

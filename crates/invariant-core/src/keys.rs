@@ -330,6 +330,101 @@ pub trait KeyStore: Send + Sync + std::fmt::Debug {
 }
 
 // ---------------------------------------------------------------------------
+// SigningIdentity — what a validator or audit logger signs with
+// ---------------------------------------------------------------------------
+
+/// The key a validator, actuator or audit logger signs with: an in-memory
+/// Ed25519 key, or any [`KeyStore`] (OS keyring, TPM-sealed, YubiHSM).
+///
+/// `From<SigningKey>` keeps call sites that hold a raw key unchanged.
+/// Cloning is cheap (the store variant is an `Arc`). Store signatures are
+/// checked against the store's public key before use, so a faulty backend
+/// fails closed.
+// One per validator/logger; boxing the local key would add an indirection
+// to every signature for no measurable memory win.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone)]
+pub enum SigningIdentity {
+    /// A key held in process memory.
+    Local(SigningKey),
+    /// A key held by a key store.
+    Store(std::sync::Arc<dyn KeyStore>),
+}
+
+impl std::fmt::Debug for SigningIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Local(_) => f.write_str("SigningIdentity::Local([REDACTED])"),
+            Self::Store(s) => write!(f, "SigningIdentity::Store({})", s.backend_name()),
+        }
+    }
+}
+
+impl From<SigningKey> for SigningIdentity {
+    fn from(key: SigningKey) -> Self {
+        Self::Local(key)
+    }
+}
+
+impl From<std::sync::Arc<dyn KeyStore>> for SigningIdentity {
+    fn from(store: std::sync::Arc<dyn KeyStore>) -> Self {
+        Self::Store(store)
+    }
+}
+
+impl From<Box<dyn KeyStore>> for SigningIdentity {
+    fn from(store: Box<dyn KeyStore>) -> Self {
+        Self::Store(std::sync::Arc::from(store))
+    }
+}
+
+impl SigningIdentity {
+    /// Sign `message`, returning the 64-byte Ed25519 signature.
+    pub fn sign(&self, message: &[u8]) -> Result<ed25519_dalek::Signature, KeyStoreError> {
+        match self {
+            Self::Local(key) => {
+                use ed25519_dalek::Signer;
+                Ok(key.sign(message))
+            }
+            Self::Store(store) => {
+                let bytes = store.sign(message)?;
+                let sig = ed25519_dalek::Signature::from_slice(&bytes).map_err(|e| {
+                    KeyStoreError::SigningFailed {
+                        reason: format!("{}: malformed signature: {e}", store.backend_name()),
+                    }
+                })?;
+                store
+                    .verifying_key()?
+                    .verify_strict(message, &sig)
+                    .map_err(|_| KeyStoreError::SigningFailed {
+                        reason: format!(
+                            "{}: signature does not verify against the store's public key",
+                            store.backend_name()
+                        ),
+                    })?;
+                Ok(sig)
+            }
+        }
+    }
+
+    /// The matching public key.
+    pub fn verifying_key(&self) -> Result<VerifyingKey, KeyStoreError> {
+        match self {
+            Self::Local(key) => Ok(key.verifying_key()),
+            Self::Store(store) => store.verifying_key(),
+        }
+    }
+
+    /// Backend name: `local` or the store's name.
+    pub fn backend_name(&self) -> &str {
+        match self {
+            Self::Local(_) => "local",
+            Self::Store(store) => store.backend_name(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // FileKeyStore — file-based implementation (Development / Forge mode)
 // ---------------------------------------------------------------------------
 
@@ -942,6 +1037,56 @@ mod tests {
         assert!(matches!(
             OsKeyringStore::open(&kid),
             Err(KeyStoreError::KeyNotFound { .. })
+        ));
+    }
+
+    #[derive(Debug)]
+    struct Lying(SigningKey, SigningKey);
+    impl KeyStore for Lying {
+        fn kid(&self) -> &str {
+            "lying"
+        }
+        // Signs with one key while advertising another.
+        fn sign(&self, payload: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
+            use ed25519_dalek::Signer;
+            Ok(self.0.sign(payload).to_bytes().to_vec())
+        }
+        fn verifying_key(&self) -> Result<VerifyingKey, KeyStoreError> {
+            Ok(self.1.verifying_key())
+        }
+        fn backend_name(&self) -> &str {
+            "lying"
+        }
+    }
+
+    #[test]
+    fn signing_identity_local_and_store_produce_verifiable_signatures() {
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
+        let local = SigningIdentity::from(sk.clone());
+        let store: Box<dyn KeyStore> =
+            Box::new(FileKeyStore::from_signing_key("k".into(), sk.clone()));
+        let store = SigningIdentity::from(store);
+        for id in [&local, &store] {
+            let sig = id.sign(b"m").unwrap();
+            sk.verifying_key().verify_strict(b"m", &sig).unwrap();
+            assert_eq!(id.verifying_key().unwrap(), sk.verifying_key());
+        }
+        assert_eq!(
+            (local.backend_name(), store.backend_name()),
+            ("local", "file")
+        );
+        assert!(!format!("{local:?}").contains(&format!("{:?}", sk.to_bytes())));
+    }
+
+    #[test]
+    fn signing_identity_rejects_a_store_whose_signature_does_not_verify() {
+        let a = SigningKey::generate(&mut UnwrapErr(SysRng));
+        let b = SigningKey::generate(&mut UnwrapErr(SysRng));
+        let id =
+            SigningIdentity::from(std::sync::Arc::new(Lying(a, b)) as std::sync::Arc<dyn KeyStore>);
+        assert!(matches!(
+            id.sign(b"m"),
+            Err(KeyStoreError::SigningFailed { .. })
         ));
     }
 }

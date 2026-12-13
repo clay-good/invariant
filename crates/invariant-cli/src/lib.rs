@@ -6,4 +6,5 @@
 
 pub mod biosynthesis;
 pub mod key_file;
+pub mod key_source;
 pub mod robotics;

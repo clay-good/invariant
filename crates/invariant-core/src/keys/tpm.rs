@@ -182,7 +182,7 @@ mod imp {
     use tss_esapi::{
         attributes::{ObjectAttributesBuilder, SessionAttributesBuilder},
         constants::SessionType,
-        handles::KeyHandle,
+        handles::{KeyHandle, SessionHandle},
         interface_types::{
             algorithm::{HashingAlgorithm, PublicAlgorithm},
             key_bits::RsaKeyBits,
@@ -213,7 +213,8 @@ mod imp {
     }
 
     /// The owner-hierarchy storage primary key, then a salted HMAC session
-    /// bound to it with parameter encryption both ways.
+    /// bound to it with parameter encryption both ways. On error nothing is
+    /// left loaded; on success the caller releases both with [`release`].
     fn primary_and_session(ctx: &mut Context) -> Result<KeyHandle, KeyStoreError> {
         let template = create_restricted_decryption_rsa_public(
             SymmetricDefinitionObject::AES_128_CFB,
@@ -227,6 +228,14 @@ mod imp {
             })
             .map_err(err("create storage primary"))?
             .key_handle;
+        if let Err(e) = start_session(ctx, primary) {
+            let _ = ctx.flush_context(primary.into());
+            return Err(e);
+        }
+        Ok(primary)
+    }
+
+    fn start_session(ctx: &mut Context, primary: KeyHandle) -> Result<(), KeyStoreError> {
         let session = ctx
             .start_auth_session(
                 Some(primary),
@@ -242,10 +251,24 @@ mod imp {
             .with_decrypt(true)
             .with_encrypt(true)
             .build();
-        ctx.tr_sess_set_attributes(session, attrs, mask)
-            .map_err(err("session attributes"))?;
+        if let Err(e) = ctx.tr_sess_set_attributes(session, attrs, mask) {
+            let _ = ctx.flush_context(SessionHandle::from(session).into());
+            return Err(err("session attributes")(e));
+        }
         ctx.set_sessions((Some(session), None, None));
-        Ok(primary)
+        Ok(())
+    }
+
+    /// Flush the session and the primary. Without a resource manager (a bare
+    /// swtpm, or `/dev/tpm0`) a leaked handle holds one of the TPM's few
+    /// transient slots until reset.
+    fn release(ctx: &mut Context, primary: KeyHandle) {
+        let (session, _, _) = ctx.sessions();
+        ctx.clear_sessions();
+        if let Some(session) = session {
+            let _ = ctx.flush_context(SessionHandle::from(session).into());
+        }
+        let _ = ctx.flush_context(primary.into());
     }
 
     fn sealed_template() -> Result<Public, KeyStoreError> {
@@ -276,8 +299,7 @@ mod imp {
         let created = ctx
             .create(primary, sealed_template()?, None, Some(data), None, None)
             .map_err(err("seal"));
-        ctx.clear_sessions();
-        let _ = ctx.flush_context(primary.into());
+        release(&mut ctx, primary);
         let created = created?;
         let public = created
             .out_public
@@ -303,8 +325,7 @@ mod imp {
                 let _ = ctx.flush_context(object.into());
                 out
             });
-        ctx.clear_sessions();
-        let _ = ctx.flush_context(primary.into());
+        release(&mut ctx, primary);
         Ok(result?.value().to_vec())
     }
 }
