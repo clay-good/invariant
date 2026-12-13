@@ -26,8 +26,12 @@ rand.workspace = true
 regex.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+keyring = { version = "3.6", optional = true, default-features = false, features = ["apple-native", "linux-native", "windows-native"] }
 
 [features]
+# OsKeyringStore over the OS credential manager (macOS Keychain, Linux
+# kernel keyutils, Windows Credential Manager).
+os-keyring = ["dep:keyring"]
 # Enables tests/s3_minio.rs, which needs a live S3-compatible endpoint.
 replication-integration = []
 

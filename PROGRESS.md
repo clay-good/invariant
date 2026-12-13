@@ -2362,6 +2362,20 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     "S3 replication (MinIO)" runs it. Docker Hub's `minio/minio` no
     longer resolves, so CI uses `chainguard/minio`. v11 4.2 is DONE.
 
+  - **OS keyring key store — spec-v11 4.1 os-keyring half (2026-12-13)** —
+    `OsKeyringStore` in [crates/invariant-core/src/keys.rs](crates/invariant-core/src/keys.rs)
+    behind feature `os-keyring` (`keyring` 3.6, MSRV 1.75; 4.x needs Rust
+    1.88, above the workspace's 1.86). The secret is the raw 32-byte seed
+    (service `invariant`, account = kid). `open` maps a missing entry to
+    `KeyNotFound` and a wrong-length secret to `Unavailable`; Debug redacts
+    the key. CLI `keys generate --store os-keyring` (feature forwarded by
+    `invariant-firewall`) stores the seed, writes a public-only key file
+    and refuses to overwrite without `--force`. Tests: a self-deleting
+    round trip passed against the real macOS Keychain (no entries left),
+    and CI job "OS keyring (Linux keyutils)" runs it on Linux. Default
+    builds are unchanged. `cargo deny --all-features` is clean, and MSRV
+    1.86 passes with the feature on. TPM and YubiHSM stay stubs.
+
 ## Notes
 
 - `_from-robotics` and `_from-biosynthesis` are symlinks to the sibling source folders rather than copies. Same effect, no duplicated bytes. Sources remain untouched until Phase 9.

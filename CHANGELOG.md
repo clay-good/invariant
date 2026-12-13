@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- OS keyring key store (spec-v11 4.1, `os-keyring` half). With the new
+  `os-keyring` feature, `OsKeyringStore` keeps the Ed25519 seed in the OS
+  credential manager (macOS Keychain, Linux kernel keyutils, Windows
+  Credential Manager) under service `invariant`, account = kid.
+  `invariant keys generate --store os-keyring` (CLI built with
+  `--features os-keyring`) stores the secret there and writes only the
+  public key to `--output`. It refuses to replace an existing entry
+  without `--force`. A new CI job round-trips a key through Linux keyutils.
 - Webhook witness (spec-v11 4.2, webhook half). `WebhookWitness` POSTs
   each audit entry as `{sequence, hash, signature}` and a log's Merkle
   root as a `WitnessRecord`. It requires 2xx and, with a receiver key
@@ -44,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   overrides.
 
 ### Changed
+- `OsKeyringStore::new(kid)` (a stub that always failed) is replaced by
+  `OsKeyringStore::open(kid)`, which loads the key, plus `store` and
+  `delete`. Without the `os-keyring` feature these return `Unavailable`.
 - `S3Replicator::new` now takes an `S3Config` (endpoint, region, bucket,
   prefix, shard, credentials) instead of `(bucket, prefix)`; the old
   constructor only built a stub that always returned `Unavailable`.

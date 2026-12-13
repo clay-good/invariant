@@ -18,6 +18,11 @@ path = "src/lib.rs"
 name = "invariant"
 path = "src/main.rs"
 
+[features]
+# `keys generate --store os-keyring`: keep the secret in the OS credential
+# manager instead of a key file.
+os-keyring = ["invariant-core/os-keyring"]
+
 [dependencies]
 invariant-core.workspace = true
 invariant-robotics.workspace = true

@@ -39,6 +39,11 @@ invariant robotics validate \
   --key alice.key
 ```
 
+With a CLI built with `--features os-keyring`, `keys generate --store
+os-keyring` keeps the secret in the OS credential manager and writes only
+the public key to `--output`. Commands that sign with `--key` still read a
+secret key file.
+
 Validate a biosynthesis bundle:
 
 ```sh

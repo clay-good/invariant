@@ -405,25 +405,131 @@ impl std::fmt::Debug for FileKeyStore {
 // OsKeyringStore — OS keyring backend (Staging / Shadow mode)
 // ---------------------------------------------------------------------------
 
-/// OS keyring key store stub (macOS Keychain, Linux kernel keyring).
+/// Keyring service name every [`OsKeyringStore`] entry lives under; the
+/// account is the key id.
+pub const OS_KEYRING_SERVICE: &str = "invariant";
+
+/// Ed25519 key store backed by the operating system's credential manager
+/// (macOS Keychain, Linux kernel keyutils, Windows Credential Manager).
 ///
-/// This backend stores the signing key in the operating system's credential
-/// manager rather than a plaintext file. It provides OS-level access control.
+/// The 32-byte Ed25519 seed is stored as the secret of the entry
+/// (service [`OS_KEYRING_SERVICE`], account = kid), so it never touches a
+/// plaintext file and inherits the OS's access control.
+/// [`open`](Self::open) reads it once and signs in process.
 ///
-/// **Status**: Stub implementation. Returns `Unavailable` for all operations.
-/// A full implementation would use platform-specific APIs:
-/// - macOS: Security.framework / `security` CLI
-/// - Linux: kernel keyring (`keyctl`) or libsecret
-/// - Windows: Windows Credential Manager
-#[derive(Debug)]
+/// Requires the `os-keyring` feature; without it every constructor returns
+/// [`KeyStoreError::Unavailable`].
 pub struct OsKeyringStore {
     kid: String,
+    signing_key: SigningKey,
+}
+
+impl std::fmt::Debug for OsKeyringStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OsKeyringStore")
+            .field("kid", &self.kid)
+            .field("backend", &"os-keyring")
+            .field("signing_key", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[cfg(feature = "os-keyring")]
+mod os_keyring_impl {
+    use super::{KeyStoreError, SigningKey, OS_KEYRING_SERVICE};
+
+    fn entry(kid: &str) -> Result<keyring::Entry, KeyStoreError> {
+        keyring::Entry::new(OS_KEYRING_SERVICE, kid).map_err(|e| KeyStoreError::Unavailable {
+            reason: format!("os-keyring: cannot address entry {kid:?}: {e}"),
+        })
+    }
+
+    pub(super) fn load(kid: &str) -> Result<SigningKey, KeyStoreError> {
+        let secret = entry(kid)?.get_secret().map_err(|e| match e {
+            keyring::Error::NoEntry => KeyStoreError::KeyNotFound {
+                kid: kid.to_string(),
+            },
+            other => KeyStoreError::Unavailable {
+                reason: format!("os-keyring: read {kid:?}: {other}"),
+            },
+        })?;
+        let seed: [u8; 32] =
+            secret
+                .as_slice()
+                .try_into()
+                .map_err(|_| KeyStoreError::Unavailable {
+                    reason: format!(
+                        "os-keyring: entry {kid:?} holds {} bytes, expected a 32-byte Ed25519 seed",
+                        secret.len()
+                    ),
+                })?;
+        Ok(SigningKey::from_bytes(&seed))
+    }
+
+    pub(super) fn store(kid: &str, key: &SigningKey) -> Result<(), KeyStoreError> {
+        entry(kid)?
+            .set_secret(key.as_bytes())
+            .map_err(|e| KeyStoreError::Unavailable {
+                reason: format!("os-keyring: write {kid:?}: {e}"),
+            })
+    }
+
+    pub(super) fn delete(kid: &str) -> Result<(), KeyStoreError> {
+        entry(kid)?.delete_credential().map_err(|e| match e {
+            keyring::Error::NoEntry => KeyStoreError::KeyNotFound {
+                kid: kid.to_string(),
+            },
+            other => KeyStoreError::Unavailable {
+                reason: format!("os-keyring: delete {kid:?}: {other}"),
+            },
+        })
+    }
+}
+
+#[cfg(not(feature = "os-keyring"))]
+mod os_keyring_impl {
+    use super::{KeyStoreError, SigningKey};
+
+    fn unavailable() -> KeyStoreError {
+        KeyStoreError::Unavailable {
+            reason: "OS keyring backend not built — rebuild with `--features os-keyring`".into(),
+        }
+    }
+
+    pub(super) fn load(_kid: &str) -> Result<SigningKey, KeyStoreError> {
+        Err(unavailable())
+    }
+
+    pub(super) fn store(_kid: &str, _key: &SigningKey) -> Result<(), KeyStoreError> {
+        Err(unavailable())
+    }
+
+    pub(super) fn delete(_kid: &str) -> Result<(), KeyStoreError> {
+        Err(unavailable())
+    }
 }
 
 impl OsKeyringStore {
-    /// Create a reference to an OS keyring entry.
-    pub fn new(kid: String) -> Self {
-        Self { kid }
+    /// Load the key stored under `kid`.
+    ///
+    /// [`KeyStoreError::KeyNotFound`] if there is no such entry;
+    /// [`KeyStoreError::Unavailable`] if the keyring cannot be reached, the
+    /// entry is not a 32-byte seed, or the `os-keyring` feature is off.
+    pub fn open(kid: &str) -> Result<Self, KeyStoreError> {
+        Ok(Self {
+            kid: kid.to_string(),
+            signing_key: os_keyring_impl::load(kid)?,
+        })
+    }
+
+    /// Store `key`'s seed under `kid`, replacing any existing entry.
+    pub fn store(kid: &str, key: &SigningKey) -> Result<(), KeyStoreError> {
+        os_keyring_impl::store(kid, key)
+    }
+
+    /// Remove the entry for `kid`.
+    pub fn delete(kid: &str) -> Result<(), KeyStoreError> {
+        os_keyring_impl::delete(kid)
     }
 }
 
@@ -432,17 +538,13 @@ impl KeyStore for OsKeyringStore {
         &self.kid
     }
 
-    fn sign(&self, _payload: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
-        Err(KeyStoreError::Unavailable {
-            reason: "OS keyring backend not yet implemented — use file backend for development"
-                .into(),
-        })
+    fn sign(&self, payload: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
+        use ed25519_dalek::Signer;
+        Ok(self.signing_key.sign(payload).to_bytes().to_vec())
     }
 
     fn verifying_key(&self) -> Result<VerifyingKey, KeyStoreError> {
-        Err(KeyStoreError::Unavailable {
-            reason: "OS keyring backend not yet implemented".into(),
-        })
+        Ok(self.signing_key.verifying_key())
     }
 
     fn backend_name(&self) -> &str {
@@ -553,7 +655,8 @@ impl KeyStore for YubiHsmKeyStore {
 ///
 /// Supported backends:
 /// - `"file"`: Load from a JSON key file at `path` (requires `path`).
-/// - `"os-keyring"`: OS keyring stub (not yet implemented).
+/// - `"os-keyring"`: the OS credential manager entry for `kid` (feature
+///   `os-keyring`).
 /// - `"tpm"`: TPM 2.0 stub (not yet implemented).
 /// - `"yubihsm"`: YubiHSM 2 stub (not yet implemented).
 pub fn open_key_store(
@@ -571,7 +674,7 @@ pub fn open_key_store(
             })?;
             Ok(Box::new(store))
         }
-        "os-keyring" => Ok(Box::new(OsKeyringStore::new(kid.to_string()))),
+        "os-keyring" => Ok(Box::new(OsKeyringStore::open(kid)?)),
         "tpm" => Ok(Box::new(TpmKeyStore::new(kid.to_string()))),
         "yubihsm" => Ok(Box::new(YubiHsmKeyStore::new(kid.to_string()))),
         other => Err(KeyStoreError::UnsupportedBackend {
@@ -797,15 +900,6 @@ mod tests {
     }
 
     #[test]
-    fn os_keyring_store_returns_unavailable() {
-        let store = OsKeyringStore::new("kr-kid".into());
-        assert_eq!(store.kid(), "kr-kid");
-        assert_eq!(store.backend_name(), "os-keyring");
-        assert!(store.sign(b"x").is_err());
-        assert!(store.verifying_key().is_err());
-    }
-
-    #[test]
     fn tpm_store_returns_unavailable() {
         let store = TpmKeyStore::new("tpm-kid".into());
         assert_eq!(store.backend_name(), "tpm");
@@ -836,9 +930,6 @@ mod tests {
 
     #[test]
     fn open_key_store_stubs() {
-        let store = open_key_store("os-keyring", "k", None).unwrap();
-        assert_eq!(store.backend_name(), "os-keyring");
-
         let store = open_key_store("tpm", "k", None).unwrap();
         assert_eq!(store.backend_name(), "tpm");
 
@@ -866,5 +957,58 @@ mod tests {
             Box::new(FileKeyStore::from_signing_key("dyn-kid".into(), sk));
         assert_eq!(store.kid(), "dyn-kid");
         store.sign(b"object safety test").unwrap();
+    }
+
+    #[cfg(not(feature = "os-keyring"))]
+    #[test]
+    fn os_keyring_without_feature_is_unavailable() {
+        let err = open_key_store("os-keyring", "k", None).unwrap_err();
+        assert!(
+            matches!(&err, KeyStoreError::Unavailable { reason } if reason.contains("--features os-keyring")),
+            "{err}"
+        );
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
+        assert!(OsKeyringStore::store("k", &sk).is_err());
+    }
+
+    /// Exercises the real OS credential store (macOS Keychain, Linux
+    /// keyutils, Windows Credential Manager) with a unique, self-deleting
+    /// entry: `cargo test -p invariant-protocol --features os-keyring -- os_keyring`.
+    #[cfg(feature = "os-keyring")]
+    #[test]
+    fn os_keyring_round_trip() {
+        let kid = format!(
+            "invariant-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        assert!(matches!(
+            OsKeyringStore::open(&kid),
+            Err(KeyStoreError::KeyNotFound { .. })
+        ));
+
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
+        OsKeyringStore::store(&kid, &sk).unwrap();
+        let result = std::panic::catch_unwind(|| {
+            let store = open_key_store("os-keyring", &kid, None).unwrap();
+            assert_eq!(
+                (store.kid(), store.backend_name()),
+                (kid.as_str(), "os-keyring")
+            );
+            assert_eq!(store.verifying_key().unwrap(), sk.verifying_key());
+            let sig = store.sign(b"payload").unwrap();
+            let sig = ed25519_dalek::Signature::from_slice(&sig).unwrap();
+            sk.verifying_key().verify_strict(b"payload", &sig).unwrap();
+            assert!(!format!("{store:?}").contains(&format!("{:?}", sk.to_bytes())));
+        });
+        OsKeyringStore::delete(&kid).unwrap();
+        result.unwrap();
+        assert!(matches!(
+            OsKeyringStore::open(&kid),
+            Err(KeyStoreError::KeyNotFound { .. })
+        ));
     }
 }

@@ -62,7 +62,7 @@ following v11/v12 rows moved:
 |------------|------------------------------|------------------------|-------|
 | v12 N-14   | PARTIAL (B1 request boundary) | **DONE**              | B2 / B3 / B4 request-boundary enforcement added — see §"What changed since v11" |
 | v11 1.2    | PARTIAL (opt-in detection)   | **DONE**              | Promoted PARTIAL → DONE on 2026-05-19. `verify_chain` now enforces the A3 predecessor binding mandatorily; new `link_chain_digests` helper auto-computes parent digests for multi-hop chain builders; six multi-hop test sites migrated. Workspace: 3 256 tests passing, 0 failures. |
-| v11 4.1    | OPEN                         | **DESCOPED → v13**     | OS keyring / TPM / YubiHSM backends still return `KeyStoreError::Unavailable`. Formally descoped 2026-05-19 per v12 §5 rationale: hardware-attached tests require physical devices; shipping production backends without the harness puts un-exercised code into the trust boundary. Structural fail-fast covered by v12 N-13. |
+| v11 4.1    | OPEN                         | **PARTIAL** (os-keyring DONE 2026-12-13; TPM / YubiHSM DESCOPED → v13)     | `OsKeyringStore` (feature `os-keyring`, `keyring` 3.6: macOS Keychain, Linux keyutils, Windows Credential Manager) and `invariant keys generate --store os-keyring`; round-trip tested against the real Keychain locally and keyutils in the CI job "OS keyring (Linux keyutils)". TPM / YubiHSM still return `KeyStoreError::Unavailable`: hardware-attached tests require physical devices or a simulator harness. Structural fail-fast covered by v12 N-13. |
 | v11 4.2    | OPEN                         | **DONE** (webhook witness and S3, 2026-12-13)     | Webhook witness: `WebhookWitness` + `invariant robotics audit witness`. S3: `S3Replicator` (sequence-range objects, `last_replicated_sequence` sidecar resume, backoff + jitter, spool on persistent failure, 10,000-entry bound), SigV4 over `std::net` instead of `aws-sdk-s3`/`reqwest`, `http://` only. Integration test `crates/invariant-core/tests/s3_minio.rs` (feature `replication-integration`, CI job "S3 replication (MinIO)") proves resume-from-sidecar across a restart. Alert-sink half shipped under v11 4.3. |
 
 ## What changed since v11
@@ -127,8 +127,9 @@ fixed Merkle root `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b
 These were called out as v12 out-of-scope (§5 "Out of scope for v12")
 or carried forward unchanged from v11. They do not block v12 closure:
 
-1. **v11 4.1 hardware-backed key stores** — DESCOPED → v13. `os-keyring`,
-   `tpm`, `yubihsm` features need real hardware (or `swtpm`) to be
+1. **v11 4.1 hardware-backed key stores** — `os-keyring` DONE
+   2026-12-13. `tpm` and `yubihsm` remain DESCOPED → v13: they need real
+   hardware (or `swtpm` / the `yubihsm` crate's MockHSM) to be
    integration-testable. Structural fail-fast already locked by v12
    N-13.
 2. **v11 4.2 S3 + webhook witness** — DONE 2026-12-13. Both halves

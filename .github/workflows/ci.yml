@@ -92,6 +92,19 @@ jobs:
           INVARIANT_S3_ACCESS_KEY: invariant
           INVARIANT_S3_SECRET_KEY: invariant-secret
 
+  os-keyring:
+    # spec-v11 4.1: OsKeyringStore against a real OS credential store
+    # (Linux kernel keyutils on the runner).
+    name: OS keyring (Linux keyutils)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: >-
+          cargo test -p invariant-protocol -p invariant-firewall
+          --features invariant-protocol/os-keyring,invariant-firewall/os-keyring
+          --lib -- os_keyring
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
