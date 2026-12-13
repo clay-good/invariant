@@ -2425,6 +2425,13 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     - swtpm: sign with the sealed key; 20 back-to-back runs on one swtpm
       stay green after flushing the leaked HMAC session
     - MockHSM: audit log signed on the device verifies
+  - **Key stores for every production signer (2026-12-13)** — `serve`,
+    `intent`, `profile sign` and `assemble` take `--key-store`/`--key-id`
+    (shared `KeyStoreArgs`). `sign_pca_with` / `sign_manifest_with` give
+    byte-identical output to the raw-key paths (Ed25519 is deterministic)
+    and surface store failures as typed errors. Real-Keychain test: intent
+    issues a PCA, profile sign + verify-signature round-trips, and
+    `serve --trust-plane` is refused before binding.
 
   - **HMMER homology engine (2026-12-13)** — `HmmerHomologyEngine` in
     [crates/invariant-biosynthesis/src/invariants/homology/hmmer.rs](crates/invariant-biosynthesis/src/invariants/homology/hmmer.rs)

@@ -10,6 +10,35 @@ use invariant_core::keys::{open_key_store, KeyStore, SigningIdentity, TpmKeyStor
 /// Accepted `--key-store` values.
 pub const KEY_STORES: &str = "file|os-keyring|tpm|yubihsm";
 
+/// `--key-store` / `--key-id`, flattened into commands that sign.
+#[derive(clap::Args, Debug, Clone)]
+pub struct KeyStoreArgs {
+    /// Where the signing key lives: `file|os-keyring|tpm|yubihsm`. Other
+    /// than `file`, `--key` is the public key file (os-keyring), the sealed
+    /// key file (tpm) or the device config (yubihsm).
+    #[arg(long, value_name = "STORE", default_value = "file")]
+    pub key_store: String,
+    /// Key id, required with `--key-store yubihsm`.
+    #[arg(long, value_name = "KID")]
+    pub key_id: Option<String>,
+}
+
+impl Default for KeyStoreArgs {
+    fn default() -> Self {
+        Self {
+            key_store: "file".into(),
+            key_id: None,
+        }
+    }
+}
+
+impl KeyStoreArgs {
+    /// Load the signer for `key`.
+    pub fn load(&self, key: &Path) -> Result<Signer, String> {
+        load_signer(&self.key_store, key, self.key_id.as_deref())
+    }
+}
+
 /// A loaded signing key.
 pub struct Signer {
     /// What to sign with.
@@ -171,6 +200,107 @@ mod tests {
             OsKeyringStore::store(&kid, &other).unwrap();
             let err = load_signer("os-keyring", &pub_path, None).err().unwrap();
             assert!(err.contains("does not match"), "{err}");
+        });
+        OsKeyringStore::delete(&kid).unwrap();
+        result.unwrap();
+    }
+
+    /// `intent`, `profile sign` and `serve` with a keyring key; one entry,
+    /// cleaned up even on failure.
+    #[cfg(feature = "os-keyring")]
+    #[test]
+    fn os_keyring_signs_intents_and_profiles_and_trust_plane_is_refused() {
+        use crate::robotics::commands::{intent, profile_cmd, serve};
+        use invariant_core::keys::OsKeyringStore;
+        let dir = tempfile::tempdir().unwrap();
+        let (pub_path, sk) = write_key(dir.path(), false);
+        let kid = format!("invariant-cmds-test-{}", std::process::id());
+        let kf = crate::key_file::load_key_file(&pub_path).unwrap();
+        crate::key_file::write_key_file(
+            &pub_path,
+            &crate::key_file::KeyFile {
+                kid: kid.clone(),
+                ..kf
+            },
+        )
+        .unwrap();
+        let store = KeyStoreArgs {
+            key_store: "os-keyring".into(),
+            key_id: None,
+        };
+
+        OsKeyringStore::store(&kid, &sk).unwrap();
+        let result = std::panic::catch_unwind(|| {
+            // intent: a PCA signed in the keyring.
+            let args = intent::IntentArgs {
+                mode: intent::IntentMode::Direct(intent::DirectArgs {
+                    ops: vec!["actuate:j1".into()],
+                    principal: "op".into(),
+                    key: pub_path.clone(),
+                    key_store: store.clone(),
+                    duration: None,
+                }),
+            };
+            assert_eq!(intent::run(&args), 0);
+
+            // profile sign, then verify against the public file.
+            let profile = dir.path().join("p.json");
+            let init = profile_cmd::ProfileArgs {
+                action: profile_cmd::ProfileAction::Init {
+                    name: "keyring".into(),
+                    joints: 2,
+                    output: profile.clone(),
+                },
+            };
+            assert_eq!(profile_cmd::run(&init), 0);
+            let sign = profile_cmd::ProfileArgs {
+                action: profile_cmd::ProfileAction::Sign {
+                    profile: profile.clone(),
+                    key: pub_path.clone(),
+                    key_store: store.clone(),
+                },
+            };
+            assert_eq!(profile_cmd::run(&sign), 0);
+            let verify = profile_cmd::ProfileArgs {
+                action: profile_cmd::ProfileAction::VerifySignature {
+                    profile: profile.clone(),
+                    key: pub_path.clone(),
+                },
+            };
+            assert_eq!(profile_cmd::run(&verify), 0);
+
+            // serve --trust-plane needs a file key: refused before listening.
+            let builtin = invariant_robotics::profiles::list_builtins()[0];
+            let robot = dir.path().join("robot.json");
+            std::fs::write(
+                &robot,
+                serde_json::to_string(
+                    &invariant_robotics::profiles::load_builtin(builtin).unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let serve_args = serve::ServeArgs {
+                profile: robot,
+                key: pub_path.clone(),
+                key_store: "os-keyring".into(),
+                key_id: None,
+                port: 8080,
+                trust_plane: true,
+                watchdog_timeout_ms: 0,
+                auth_token: None,
+                auth_token_file: None,
+                safe_stop_path: dir.path().join("safe-stop.json"),
+                threat_scoring: false,
+                bridge: false,
+                bridge_socket: None,
+                monitors: false,
+                audit_log: None,
+                digital_twin: false,
+                fail_on_audit_error: false,
+                rate_limit: 0,
+            };
+            assert_eq!(serve::run(&serve_args), 2);
         });
         OsKeyringStore::delete(&kid).unwrap();
         result.unwrap();
