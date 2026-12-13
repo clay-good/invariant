@@ -2236,6 +2236,28 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     K-02; [docs/robotics/spec-v12.md](docs/robotics/spec-v12.md)
     tracking row 2.1–2.11 updated.
 
+  - **Category N wire-shape rows — N-03 + N-09 harness, coverage gate hardened (2026-12-13)** —
+    New [crates/invariant-fuzz/src/robotics/protocol/wire.rs](crates/invariant-fuzz/src/robotics/protocol/wire.rs)
+    drives the raw JSON form of a `Command` through `serde_json` and the
+    real validator. N-09: every node of a fully-populated command × every
+    wrong JSON kind (plus float-for-integer, negative/overflowing `u64`,
+    wrong-length `[f64; 3]`); each must fail to deserialize or be `null`
+    on an optional field that decodes identically to absent. N-03: 22
+    correctly-typed, semantically invalid edits of an approved A-01
+    baseline (control asserts the base approves); each must parse and be
+    rejected. **Finding fixed:** P1 approved a command naming the same
+    joint twice; it now rejects duplicate joint names. **Pinned, not
+    fixed:** serde accepts a struct's positional array spelling, so
+    `"environment_state": []` decodes as `{}` (one meaning, asserted).
+    Partial joint lists remain allowed by design. N-04 / N-06 / N-07
+    credited to their libFuzzer targets through a new `OUT_OF_BAND`
+    registry in [crates/invariant-sim/tests/scenario_coverage.rs](crates/invariant-sim/tests/scenario_coverage.rs)
+    (each entry's evidence file and marker are checked). The gap report
+    is now a hard assertion: coverage **105/106**, `KNOWN_GAPS = ["N-05"]`
+    (no reference validator exists to diff against; the earlier claim
+    that `fuzz_validate_pipeline` covers N-05 was withdrawn, as that
+    target only checks for panics).
+
 ## Notes
 
 - `_from-robotics` and `_from-biosynthesis` are symlinks to the sibling source folders rather than copies. Same effect, no duplicated bytes. Sources remain untouched until Phase 9.
