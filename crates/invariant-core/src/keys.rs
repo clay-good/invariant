@@ -654,8 +654,8 @@ impl KeyStore for OsKeyringStore {
 mod tpm;
 
 pub use tpm::{
-    parse_p256_der_signature, parse_p256_public_key, parse_pcr_list, AuthorizedPolicy,
-    SealedKeyFile, TpmKeyStore, MAX_PCR,
+    parse_p256_der_signature, parse_p256_public_key, parse_pcr_list, policy_ref_for,
+    AuthorizedPolicy, SealedKeyFile, TpmKeyStore, MAX_PCR,
 };
 
 // ---------------------------------------------------------------------------

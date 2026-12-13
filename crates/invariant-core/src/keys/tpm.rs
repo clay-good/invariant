@@ -15,11 +15,13 @@
 //!
 //! [`TpmKeyStore::seal_with_authority`] survives such updates instead: the
 //! object's policy is `TPM2_PolicyAuthorize` by an offline ECDSA P-256
-//! *policy authority*. Any PCR policy the authority has signed unlocks it,
-//! so after an update the operator signs the new PCR policy digest
-//! ([`TpmKeyStore::pcr_policy_digest`], e.g. with
-//! `openssl dgst -sha256 -sign authority.pem`) and appends it with
-//! [`TpmKeyStore::authorize_policy`]. The TPM verifies every signature
+//! *policy authority*. Any PCR policy the authority has signed *for this
+//! key* unlocks it, so after an update the operator signs the bytes from
+//! [`TpmKeyStore::policy_to_sign`] (the PCR policy digest followed by the
+//! key's `policyRef`, e.g. with `openssl dgst -sha256 -sign authority.pem`)
+//! and appends the signature with [`TpmKeyStore::authorize_policy`]. The
+//! per-key `policyRef` means one authority can serve many keys without a
+//! signature for one opening another. The TPM verifies every signature
 //! itself (`TPM2_VerifySignature`); the authority's secret never touches
 //! this machine.
 //!
@@ -72,6 +74,21 @@ pub struct SealedKeyFile {
     /// the current boot state unseals the key. Newest last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authorized_policies: Vec<AuthorizedPolicy>,
+    /// Base64 `policyRef` the object's PolicyAuthorize commits to
+    /// ([`policy_ref_for`] of the kid). Absent means empty, as in files
+    /// sealed before per-key refs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_ref: Option<String>,
+}
+
+/// The `policyRef` binding authority signatures to one key:
+/// `SHA-256("invariant/tpm-policy-ref/v1\0" || kid)`.
+pub fn policy_ref_for(kid: &str) -> [u8; 32] {
+    use sha2::{Digest as _, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"invariant/tpm-policy-ref/v1\0");
+    h.update(kid.as_bytes());
+    h.finalize().into()
 }
 
 /// One authority-signed PCR policy.
@@ -80,8 +97,9 @@ pub struct SealedKeyFile {
 pub struct AuthorizedPolicy {
     /// SHA-256 PCR indices the policy covers.
     pub pcrs: Vec<u8>,
-    /// Base64 DER ECDSA P-256 signature over the 32-byte policy digest
-    /// (SHA-256 of the digest, as `openssl dgst -sha256 -sign` produces).
+    /// Base64 DER ECDSA P-256 signature over the policy digest followed by
+    /// the file's `policyRef` ([`TpmKeyStore::policy_to_sign`]), hashed with
+    /// SHA-256 as `openssl dgst -sha256 -sign` does.
     pub signature: String,
 }
 
@@ -256,6 +274,7 @@ impl TpmKeyStore {
             pcrs,
             policy_authority: None,
             authorized_policies: Vec::new(),
+            policy_ref: None,
         };
         write_sealed(path, &file, false)
     }
@@ -272,8 +291,12 @@ impl TpmKeyStore {
         authority: &[u8],
     ) -> Result<(), KeyStoreError> {
         let point = parse_p256_public_key(authority)?;
-        let (tpm_public, tpm_private) =
-            imp::seal(key.as_bytes(), tcti, imp::SealPolicy::Authority(&point))?;
+        let policy_ref = policy_ref_for(kid);
+        let (tpm_public, tpm_private) = imp::seal(
+            key.as_bytes(),
+            tcti,
+            imp::SealPolicy::Authority(&point, &policy_ref),
+        )?;
         let file = SealedKeyFile {
             format: SEALED_FORMAT.to_string(),
             kid: kid.to_string(),
@@ -283,6 +306,7 @@ impl TpmKeyStore {
             pcrs: Vec::new(),
             policy_authority: Some(STANDARD.encode(point)),
             authorized_policies: Vec::new(),
+            policy_ref: Some(STANDARD.encode(policy_ref)),
         };
         write_sealed(path, &file, false)
     }
@@ -297,8 +321,29 @@ impl TpmKeyStore {
         imp::pcr_policy_digest(&pcrs, tcti)
     }
 
+    /// What the policy authority signs to authorize `pcrs` for the sealed
+    /// key at `path`: the current [`pcr_policy_digest`](Self::pcr_policy_digest)
+    /// followed by the file's `policyRef`.
+    pub fn policy_to_sign(
+        path: &Path,
+        pcrs: &[u8],
+        tcti: Option<&str>,
+    ) -> Result<Vec<u8>, KeyStoreError> {
+        let file = read_sealed(path)?;
+        if file.policy_authority.is_none() {
+            return Err(unavailable(format!(
+                "tpm: {} was not sealed with a policy authority",
+                path.display()
+            )));
+        }
+        let policy_ref = decode_policy_ref(&file)?;
+        let mut out = Self::pcr_policy_digest(pcrs, tcti)?.to_vec();
+        out.extend_from_slice(&policy_ref);
+        Ok(out)
+    }
+
     /// Append an authority-signed PCR policy (DER ECDSA signature over the
-    /// [`pcr_policy_digest`](Self::pcr_policy_digest) for `pcrs`) to the
+    /// [`policy_to_sign`](Self::policy_to_sign) bytes for `pcrs`) to the
     /// sealed file at `path`. The TPM checks the signature at
     /// [`open`](Self::open); this only checks its form.
     pub fn authorize_policy(
@@ -364,9 +409,11 @@ impl TpmKeyStore {
             }
             None => None,
         };
+        let policy_ref = decode_policy_ref(&file)?;
         let policy = match &authority {
             Some(point) => imp::UnsealPolicy::Authorized {
                 authority: point,
+                policy_ref: &policy_ref,
                 policies: &authorized,
             },
             None if pcrs.is_empty() => imp::UnsealPolicy::None,
@@ -396,6 +443,20 @@ impl TpmKeyStore {
             signing_key,
         })
     }
+}
+
+/// The file's `policyRef` (empty when absent; at most 32 bytes).
+fn decode_policy_ref(file: &SealedKeyFile) -> Result<Vec<u8>, KeyStoreError> {
+    let Some(encoded) = &file.policy_ref else {
+        return Ok(Vec::new());
+    };
+    let bytes = STANDARD
+        .decode(encoded)
+        .map_err(|e| unavailable(format!("tpm: `policy_ref` is not base64: {e}")))?;
+    if bytes.len() > 32 {
+        return Err(unavailable("tpm: `policy_ref` is longer than 32 bytes"));
+    }
+    Ok(bytes)
 }
 
 fn read_sealed(path: &Path) -> Result<SealedKeyFile, KeyStoreError> {
@@ -469,7 +530,8 @@ mod policy {
     pub(super) enum SealPolicy<'a> {
         None,
         Pcrs(&'a [u8]),
-        Authority(&'a [u8; 65]),
+        /// Authority public point and policyRef.
+        Authority(&'a [u8; 65], &'a [u8]),
     }
 
     /// One authority-signed policy: PCRs, signature r, signature s.
@@ -480,6 +542,7 @@ mod policy {
         Pcrs(&'a [u8]),
         Authorized {
             authority: &'a [u8; 65],
+            policy_ref: &'a [u8],
             policies: &'a [SignedPcrPolicy],
         },
     }
@@ -691,10 +754,10 @@ mod imp {
             let policy = match seal_policy {
                 SealPolicy::None => None,
                 SealPolicy::Pcrs(pcrs) => Some(pcr_policy_digest_in(&mut ctx, primary, pcrs)?),
-                SealPolicy::Authority(point) => {
+                SealPolicy::Authority(point, policy_ref) => {
                     let (handle, name) = load_authority(&mut ctx, point)?;
                     let _ = ctx.flush_context(handle.into());
-                    Some(policy_authorize_digest(&name)?)
+                    Some(policy_authorize_digest(&name, policy_ref)?)
                 }
             };
             let data = SensitiveData::try_from(seed.to_vec()).map_err(err("seed"))?;
@@ -738,8 +801,11 @@ mod imp {
                     }
                     UnsealPolicy::Authorized {
                         authority,
+                        policy_ref,
                         policies,
-                    } => unseal_authorized(&mut ctx, primary, object, authority, policies),
+                    } => unseal_authorized(
+                        &mut ctx, primary, object, authority, policy_ref, policies,
+                    ),
                 };
                 let _ = ctx.flush_context(object.into());
                 out
@@ -831,10 +897,10 @@ mod imp {
         }
     }
 
-    /// `TPM2_PolicyAuthorize(keySign = name, policyRef = empty)` from a
-    /// fresh session: `H(H(0^32 || TPM_CC_PolicyAuthorize || name) || "")`
+    /// `TPM2_PolicyAuthorize(keySign = name, policyRef)` from a fresh
+    /// session: `H(H(0^32 || TPM_CC_PolicyAuthorize || name) || policyRef)`
     /// (TPM 2.0 Part 3, 23.16).
-    fn policy_authorize_digest(name: &Name) -> Result<Digest, KeyStoreError> {
+    fn policy_authorize_digest(name: &Name, policy_ref: &[u8]) -> Result<Digest, KeyStoreError> {
         use sha2::{Digest as _, Sha256};
         const TPM_CC_POLICY_AUTHORIZE: u32 = 0x0000_016A;
         let mut h = Sha256::new();
@@ -842,7 +908,10 @@ mod imp {
         h.update(TPM_CC_POLICY_AUTHORIZE.to_be_bytes());
         h.update(name.value());
         let step1 = h.finalize();
-        let step2 = Sha256::digest(step1);
+        let mut h = Sha256::new();
+        h.update(step1);
+        h.update(policy_ref);
+        let step2 = h.finalize();
         Digest::try_from(step2.to_vec()).map_err(err("policy digest"))
     }
 
@@ -854,13 +923,24 @@ mod imp {
         primary: KeyHandle,
         object: KeyHandle,
         authority: &[u8; 65],
+        policy_ref: &[u8],
         policies: &[super::policy::SignedPcrPolicy],
     ) -> Result<SensitiveData, KeyStoreError> {
         let (auth_handle, name) = load_authority(ctx, authority)?;
         let mut failures = Vec::new();
         let mut result = None;
         for (i, (pcrs, r, s)) in policies.iter().enumerate().rev() {
-            match unseal_one_authorized(ctx, primary, object, auth_handle, &name, pcrs, r, s) {
+            match unseal_one_authorized(
+                ctx,
+                primary,
+                object,
+                auth_handle,
+                &name,
+                policy_ref,
+                pcrs,
+                r,
+                s,
+            ) {
                 Ok(data) => {
                     result = Some(data);
                     break;
@@ -884,6 +964,7 @@ mod imp {
         object: KeyHandle,
         auth_handle: KeyHandle,
         name: &Name,
+        policy_ref: &[u8],
         pcrs: &[u8],
         r: &[u8; 32],
         s: &[u8; 32],
@@ -896,8 +977,11 @@ mod imp {
             let approved = ctx
                 .policy_get_digest(policy)
                 .map_err(err("policy digest"))?;
-            let ahash = Digest::try_from(Sha256::digest(approved.value()).to_vec())
-                .map_err(err("aHash"))?;
+            // aHash = H(approvedPolicy || policyRef)
+            let mut h = Sha256::new();
+            h.update(approved.value());
+            h.update(policy_ref);
+            let ahash = Digest::try_from(h.finalize().to_vec()).map_err(err("aHash"))?;
             let signature = Signature::EcDsa(
                 EccSignature::create(
                     HashingAlgorithm::Sha256,
@@ -911,7 +995,8 @@ mod imp {
                 .map_err(err(
                     "authority signature does not verify for these PCR values",
                 ))?;
-            ctx.policy_authorize(policy, approved, Nonce::default(), name, ticket)
+            let policy_ref = Nonce::try_from(policy_ref.to_vec()).map_err(err("policyRef"))?;
+            ctx.policy_authorize(policy, approved, policy_ref, name, ticket)
                 .map_err(err("PolicyAuthorize"))?;
             ctx.set_sessions((Some(session), None, None));
             ctx.unseal(object.into()).map_err(err("unseal"))
@@ -1003,6 +1088,7 @@ mod tests {
             pcrs: vec![],
             policy_authority: None,
             authorized_policies: vec![],
+            policy_ref: None,
         };
         for (bad, needle) in [
             (
@@ -1222,6 +1308,26 @@ CF4y+Oj9eMBnXpUqGjcwrqhyoGV2fuKDtM2yuIQL6RXhO8sB04fhNwgkPg==
     }
 
     #[test]
+    fn policy_refs_differ_per_key_and_old_files_mean_empty() {
+        assert_ne!(policy_ref_for("a"), policy_ref_for("b"));
+        assert_eq!(policy_ref_for("a"), policy_ref_for("a"));
+        let mut file = SealedKeyFile {
+            format: SEALED_FORMAT.into(),
+            kid: "k".into(),
+            public_key: String::new(),
+            tpm_public: String::new(),
+            tpm_private: String::new(),
+            pcrs: vec![],
+            policy_authority: None,
+            authorized_policies: vec![],
+            policy_ref: None,
+        };
+        assert!(decode_policy_ref(&file).unwrap().is_empty());
+        file.policy_ref = Some(STANDARD.encode([7u8; 33]));
+        assert!(decode_policy_ref(&file).is_err());
+    }
+
+    #[test]
     fn authorize_policy_needs_an_authority_file_and_a_valid_signature() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("k.tpm.json");
@@ -1234,6 +1340,7 @@ CF4y+Oj9eMBnXpUqGjcwrqhyoGV2fuKDtM2yuIQL6RXhO8sB04fhNwgkPg==
             pcrs: vec![],
             policy_authority: None,
             authorized_policies: vec![],
+            policy_ref: None,
         };
         write_sealed(&path, &file, false).unwrap();
         let sig = unhex(SIG_DER_HEX);
@@ -1308,8 +1415,8 @@ CF4y+Oj9eMBnXpUqGjcwrqhyoGV2fuKDtM2yuIQL6RXhO8sB04fhNwgkPg==
             "-out",
             &p("auth.pub.pem"),
         ]);
-        let sign = |who: &str, digest: &[u8; 32], out: &str| -> Vec<u8> {
-            std::fs::write(d("digest.bin"), digest).unwrap();
+        let sign = |who: &str, message: &[u8], out: &str| -> Vec<u8> {
+            std::fs::write(d("digest.bin"), message).unwrap();
             openssl(&[
                 "dgst",
                 "-sha256",
@@ -1333,8 +1440,21 @@ CF4y+Oj9eMBnXpUqGjcwrqhyoGV2fuKDtM2yuIQL6RXhO8sB04fhNwgkPg==
         )
         .unwrap();
 
+        // A second key under the same authority, for the cross-key check.
+        let other = d("other.tpm.json");
+        TpmKeyStore::seal_with_authority(
+            "other",
+            &key(),
+            &other,
+            None,
+            &std::fs::read(d("auth.pub.pem")).unwrap(),
+        )
+        .unwrap();
+
         // A signature by anyone but the authority does not unlock it.
-        let digest = TpmKeyStore::pcr_policy_digest(&[23], None).unwrap();
+        let digest = TpmKeyStore::policy_to_sign(&sealed, &[23], None).unwrap();
+        assert_eq!(digest.len(), 64, "digest || policyRef");
+        assert_eq!(&digest[32..], &policy_ref_for("op"));
         TpmKeyStore::authorize_policy(&sealed, &[23], &sign("rogue", &digest, "rogue.sig"))
             .unwrap();
         let err = TpmKeyStore::open(&sealed, None).unwrap_err();
@@ -1345,6 +1465,19 @@ CF4y+Oj9eMBnXpUqGjcwrqhyoGV2fuKDtM2yuIQL6RXhO8sB04fhNwgkPg==
         let store = TpmKeyStore::open(&sealed, None).unwrap();
         assert_eq!(store.verifying_key().unwrap(), sk.verifying_key());
 
+        // The authority's signature for key "other" does not open "op":
+        // the policyRef differs.
+        let for_other = TpmKeyStore::policy_to_sign(&other, &[23], None).unwrap();
+        assert_eq!(&for_other[..32], &digest[..32], "same PCR digest");
+        let cross = d("cross.tpm.json");
+        std::fs::copy(&sealed, &cross).unwrap();
+        let mut cross_file = read_sealed(&cross).unwrap();
+        cross_file.authorized_policies.clear();
+        write_sealed(&cross, &cross_file, true).unwrap();
+        TpmKeyStore::authorize_policy(&cross, &[23], &sign("auth", &for_other, "x.sig")).unwrap();
+        let err = TpmKeyStore::open(&cross, None).unwrap_err();
+        assert!(err.to_string().contains("does not verify"), "{err}");
+
         // "Firmware update": PCR 23 changes, the signed policy no longer matches.
         imp::extend_pcr(23, b"firmware v2", None).unwrap();
         let err = TpmKeyStore::open(&sealed, None).unwrap_err();
@@ -1354,7 +1487,7 @@ CF4y+Oj9eMBnXpUqGjcwrqhyoGV2fuKDtM2yuIQL6RXhO8sB04fhNwgkPg==
         );
 
         // The authority signs the new state; the same sealed key opens again.
-        let digest2 = TpmKeyStore::pcr_policy_digest(&[23], None).unwrap();
+        let digest2 = TpmKeyStore::policy_to_sign(&sealed, &[23], None).unwrap();
         assert_ne!(digest, digest2);
         TpmKeyStore::authorize_policy(&sealed, &[23], &sign("auth", &digest2, "v2.sig")).unwrap();
         let store = TpmKeyStore::open(&sealed, None).unwrap();

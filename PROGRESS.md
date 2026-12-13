@@ -2450,6 +2450,8 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     - the authorized policy unseals
     - a PCR change locks the key
     - a newly signed policy unlocks the same sealed key
+    - a signature made for another key under the same authority is
+      refused (per-key `policyRef`)
     The CLI workflow (`keygen`, `tpm-policy`, `tpm-authorize`, `validate`
     signer) is tested end to end.
   - **Homology calibration gate fixed (2026-12-13)** — the acceptance
