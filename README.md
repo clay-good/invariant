@@ -56,8 +56,27 @@ invariant biosynthesis inspect \
   --profile profiles/biosynthesis/industry_peptide.json
 ```
 
+Publish an audit log's Merkle root to an external witness that countersigns
+its response (plain `http://`; terminate TLS at a sidecar):
+
+```sh
+invariant robotics audit witness \
+  --log audit.jsonl \
+  --url http://witness.internal:8080/v1/witness \
+  --receiver-key witness.pub
+```
+
 Built-in profiles and sample inputs are in [`profiles/`](profiles/) and
 [`examples/`](examples/).
+
+## Verification status
+
+| What | Where |
+|---|---|
+| 15M-episode campaign plan: all 106 scenario IDs covered (generators or out-of-band harnesses), enforced by a test | [`docs/scenario-id-map.md`](docs/scenario-id-map.md) |
+| Differential fuzzing: 50,000 adversarial commands through the Rust validator and an independent Python reference must agree | [`fuzz/reference/`](fuzz/reference/) |
+| Wire-shape attacks (grammar fuzzing, type confusion) and libFuzzer targets | [`fuzz/README.md`](fuzz/README.md) |
+| Authority-chain invariants proved in Lean 4 | [`formal/`](formal/) |
 
 ## Develop
 
@@ -66,7 +85,12 @@ cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
+python3 -m pytest fuzz/reference isaac/tests   # needs pytest
 ```
+
+The N-05 differential test (`cargo test -p invariant-fuzz --test
+n05_differential`) runs the Python reference, so it needs `python3` on
+`PATH`; it is skipped locally without it and required in CI.
 
 The main crates are:
 
