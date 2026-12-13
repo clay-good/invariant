@@ -164,3 +164,6 @@ jobs:
           python-version: "3.10"
       - run: pip install pytest
       - run: python -m pytest isaac/tests -x -v
+      # N-05 reference validator unit tests (the Rust/Python differential
+      # itself runs under `cargo test`, crates/invariant-fuzz/tests/n05_differential.rs).
+      - run: python -m pytest fuzz/reference -x -v

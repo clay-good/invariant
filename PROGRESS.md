@@ -2270,6 +2270,24 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     1.4M; grand total 15M either way) — the summary was corrected to the
     rows. `generate-15m` added as a clap alias for `generate15m`.
 
+  - **N-05 differential fuzzing — campaign spec coverage 106/106 (2026-12-13)** —
+    New independent Python reference
+    [fuzz/reference/invariant_reference.py](fuzz/reference/invariant_reference.py)
+    implements P1 (incl. unknown/duplicate joints and position margin), P2
+    (velocity scale, task-envelope tighten-only, velocity margin), P3
+    (torque margin), P5 (fail-closed on no end-effectors, AABB), P8, and
+    the empty-joint-list fail-closed rule, sharing no code with Rust.
+    [crates/invariant-fuzz/tests/n05_differential.rs](crates/invariant-fuzz/tests/n05_differential.rs)
+    generates 50,000 seeded commands over 7 profiles (one "hot" joint per
+    command aimed at a limit, exactly on it, or one ULP past it; joint-set,
+    `delta_time` and end-effector mutations), runs `run_all_checks`, pipes
+    the same commands to the reference, and requires agreement on every
+    check (0 disagreements; each check sees ≥ 5% of both outcomes). A planted
+    `>` → `>=` in the reference's P1 is caught on the first exact-boundary
+    case. Needs `python3`: skipped locally without it, fails under CI.
+    11 pytest unit cases pin the reference's reading of the spec; CI's
+    python-tests job runs them. `KNOWN_GAPS` is now empty.
+
 ## Notes
 
 - `_from-robotics` and `_from-biosynthesis` are symlinks to the sibling source folders rather than copies. Same effect, no duplicated bytes. Sources remain untouched until Phase 9.
