@@ -29,7 +29,7 @@ const OUT_OF_BAND: &[(&str, &str, &str)] = &[
         "VALIDATOR.validate(",
     ),
     // Differential fuzzing: 50,000 seeded adversarial commands through the
-    // Rust validator and the independent Python reference; P1/P2/P3/P5/P8
+    // Rust validator and the independent Python reference; P1–P6 and P8
     // verdicts must agree on every command.
     (
         "N-05",

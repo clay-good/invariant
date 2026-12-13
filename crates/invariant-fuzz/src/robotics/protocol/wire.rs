@@ -379,8 +379,9 @@ pub fn grammar_mutations(base: &Value, profile: &RobotProfile) -> Vec<WireMutati
     }
 
     // A joint named twice is ambiguous (which value does the actuator
-    // take?), so P1 rejects it. A joint left out is *not* in this set:
-    // partial joint commands are allowed by design (P1 passes on a subset).
+    // take?), so P1 rejects it. A joint left out is *not* in this set: on a
+    // session's first command a partial joint list passes P1 by design;
+    // afterwards P4 rejects any joint dropped since the previous command.
     if let Some(joints) = base.pointer("/joint_states").and_then(Value::as_array) {
         let mut dup = joints.clone();
         dup.push(joints[0].clone());

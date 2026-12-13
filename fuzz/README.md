@@ -26,7 +26,7 @@ which runs under plain `cargo test`. The binding is enforced by
 |---------|------------|-------|
 | N-03 grammar fuzz     | `wire.rs` (+ `fuzz_command_json`) | Deterministic: 22 correctly-typed, semantically invalid edits of an approved baseline; all must parse and be rejected |
 | N-04 coverage-guided  | `fuzz_validate_pipeline` | every cargo-fuzz target is coverage-guided by libFuzzer; this is the headline end-to-end one |
-| N-05 differential     | `crates/invariant-fuzz/tests/n05_differential.rs` + [`reference/`](reference/) | 50,000 seeded adversarial commands through the Rust validator and an independent Python reference; P1/P2/P3/P5/P8 verdicts must agree. Runs under `cargo test` (needs `python3`; required under CI) |
+| N-05 differential     | `crates/invariant-fuzz/tests/n05_differential.rs` + [`reference/`](reference/) | 50,000 seeded adversarial commands through the Rust validator and an independent Python reference; P1–P6 and P8 verdicts must agree. Runs under `cargo test` (needs `python3`; required under CI) |
 | N-06 JSON bomb        | `fuzz_json_bomb`         | deeply-nested + adversarial JSON shapes (depth wrapper cycles 0..16) |
 | N-07 COSE-CBOR        | `fuzz_cose_envelope`     | inner CBOR / protected-header / payload decode of `SignedPca.raw` |
 | N-09 type confusion   | `wire.rs` (+ `fuzz_command_json`) | Deterministic: every node × every wrong JSON kind; nothing may be silently coerced |
