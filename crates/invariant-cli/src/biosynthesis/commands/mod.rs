@@ -8,6 +8,7 @@
 pub mod adversarial;
 pub mod audit;
 pub mod audit_gaps;
+pub mod calibrate;
 pub mod campaign;
 pub mod differential;
 pub mod eval;

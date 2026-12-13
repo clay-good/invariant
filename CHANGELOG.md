@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `invariant biosynthesis calibrate-homology --panel panel.json
+  [--engine kmer|hmmer]` scores a homology engine on a labeled panel and
+  reports FN/FP rates, their 95% upper bounds and the acceptance-gate
+  verdict (exit 0 met, 1 not met, 3 engine error). With HMMER it uses
+  `try_scan`, so a `phmmer` failure aborts the run instead of being scored
+  as a detection. New CLI feature `hmmer`.
 - TPM boot-state binding. `TpmKeyStore::seal_with_pcrs` and `keys
   generate --store tpm --tpm-pcrs 0,2,4,7` seal under a `TPM2_PolicyPCR`
   policy over the current SHA-256 PCR values. The sealed object then has
@@ -130,6 +136,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   determinism guard also forbids `SysRng` and `rand::rng()`.
 
 ### Fixed
+- Clopper–Pearson bounds were approximations labeled exact. The core
+  `proof_package::clopper_pearson_upper` used a Wilson score interval
+  whenever any events occurred, which under-covers for small counts (n=10,
+  k=1: 0.40 versus the exact 0.44). The biosynthesis copy used a normal
+  approximation throughout. Both now share one exact one-sided bound,
+  computed by inverting the regularized incomplete beta function and
+  checked against `scipy.stats.beta.ppf` to 1e-8. Published proof-package
+  bounds with nonzero escapes change slightly; zero-escape bounds were
+  already exact and are unchanged.
+- The homology acceptance gate (`CalibrationResult::meets_acceptance_gate`)
+  checked point estimates, so a panel of one positive and one negative
+  "met" FN ≤ 1e-4. It now requires the 95% upper bounds to meet the gate.
 - The TPM key store never flushed its HMAC session, and leaked the storage
   primary if starting the session failed. Without a resource manager (a
   bare `swtpm` or `/dev/tpm0`) each leak held one of the TPM's few

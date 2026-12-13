@@ -28,6 +28,8 @@ tpm = ["invariant-core/tpm"]
 # `robotics validate --key-store yubihsm`: sign on a YubiHSM 2 through
 # yubihsm-connector.
 yubihsm = ["invariant-core/yubihsm"]
+# `biosynthesis calibrate-homology --engine hmmer` (needs `phmmer`).
+hmmer = ["invariant-biosynthesis/hmmer"]
 
 [dependencies]
 invariant-core.workspace = true
