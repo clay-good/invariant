@@ -2441,6 +2441,17 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     - removing `pcrs` from the file is refused (TPM_RC_AUTH_UNAVAILABLE)
     - after a PCR extend, unseal fails with a policy failure
 
+  - **TPM policy authority (2026-12-13)** — sealed objects can carry
+    `TPM2_PolicyAuthorize(authority)`, with the digest computed in software
+    from the authority's TPM name. Each authority-signed PCR policy is
+    tried at open, and the TPM verifies the signature. Verified on swtpm
+    with openssl as the offline authority:
+    - a rogue signer is refused
+    - the authorized policy unseals
+    - a PCR change locks the key
+    - a newly signed policy unlocks the same sealed key
+    The CLI workflow (`keygen`, `tpm-policy`, `tpm-authorize`, `validate`
+    signer) is tested end to end.
   - **Homology calibration gate fixed (2026-12-13)** — the acceptance
     gate now uses exact one-sided 95% Clopper–Pearson upper bounds (shared
     with proof packages; scipy-checked), not point estimates. The minimum

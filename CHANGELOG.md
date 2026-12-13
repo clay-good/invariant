@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- TPM policy authority (`TPM2_PolicyAuthorize`), so boot-bound keys
+  survive firmware updates. `TpmKeyStore::seal_with_authority` / `keys
+  generate --store tpm --tpm-policy-authority authority.pub.pem` seal
+  under PolicyAuthorize by an offline ECDSA P-256 key.
+  `TpmKeyStore::pcr_policy_digest` / `keys tpm-policy` produce the digest
+  to sign (`openssl dgst -sha256 -sign`), and
+  `TpmKeyStore::authorize_policy` / `keys tpm-authorize` append the
+  signature. At open, each signed policy is tried newest first: PolicyPCR,
+  `TPM2_VerifySignature` by the TPM, then PolicyAuthorize. No new crypto
+  dependency; the authority's secret never touches the machine.
 - `invariant biosynthesis calibrate-homology --panel panel.json
   [--engine kmer|hmmer]` scores a homology engine on a labeled panel and
   reports FN/FP rates, their 95% upper bounds and the acceptance-gate

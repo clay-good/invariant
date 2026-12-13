@@ -61,8 +61,15 @@ pub struct KeygenArgs {
     /// these SHA-256 PCRs, e.g. `0,2,4,7` (firmware, option ROMs,
     /// bootloader, Secure Boot). The key stops unsealing when boot state
     /// changes; keep a backup to re-seal from.
-    #[arg(long, value_name = "PCRS")]
+    #[arg(long, value_name = "PCRS", conflicts_with = "tpm_policy_authority")]
     pub tpm_pcrs: Option<String>,
+    /// With `--store tpm`: seal under `TPM2_PolicyAuthorize` by this ECDSA
+    /// P-256 public key (PEM or DER SPKI). The key then opens under any PCR
+    /// policy the authority signs (`keys tpm-policy` / `keys tpm-authorize`),
+    /// so it survives firmware updates. It opens only after the first
+    /// authorization.
+    #[arg(long, value_name = "PUB_FILE")]
+    pub tpm_policy_authority: Option<PathBuf>,
 }
 
 pub fn run(args: &KeygenArgs) -> i32 {
@@ -110,6 +117,27 @@ pub fn run(args: &KeygenArgs) -> i32 {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("error: {e}");
+                return 2;
+            }
+        },
+    };
+
+    let tpm_authority = match (&args.tpm_policy_authority, &store) {
+        (None, _) => None,
+        (Some(_), s) if *s != StoreKind::Tpm => {
+            eprintln!("error: --tpm-policy-authority needs --store tpm");
+            return 2;
+        }
+        (Some(path), _) => match std::fs::read(path) {
+            Ok(bytes) => match invariant_core::keys::parse_p256_public_key(&bytes) {
+                Ok(_) => Some(bytes),
+                Err(e) => {
+                    eprintln!("error: {}: {e}", path.display());
+                    return 2;
+                }
+            },
+            Err(e) => {
+                eprintln!("error: read {}: {e}", path.display());
                 return 2;
             }
         },
@@ -217,13 +245,23 @@ pub fn run(args: &KeygenArgs) -> i32 {
         if args.force {
             let _ = std::fs::remove_file(&args.output);
         }
-        if let Err(e) = invariant_core::keys::TpmKeyStore::seal_with_pcrs(
-            &args.kid,
-            &sk,
-            &args.output,
-            None,
-            &tpm_pcrs,
-        ) {
+        let sealed = match &tpm_authority {
+            Some(authority) => invariant_core::keys::TpmKeyStore::seal_with_authority(
+                &args.kid,
+                &sk,
+                &args.output,
+                None,
+                authority,
+            ),
+            None => invariant_core::keys::TpmKeyStore::seal_with_pcrs(
+                &args.kid,
+                &sk,
+                &args.output,
+                None,
+                &tpm_pcrs,
+            ),
+        };
+        if let Err(e) = sealed {
             eprintln!("error: {e}");
             return 2;
         }
@@ -291,6 +329,7 @@ mod tests {
             force: false,
             store: "file".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         let code = run(&args);
         assert_eq!(code, 0);
@@ -309,6 +348,7 @@ mod tests {
             force: false,
             store: "file".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         let code = run(&args);
         assert_eq!(code, 0);
@@ -328,6 +368,7 @@ mod tests {
             force: false,
             store: "file".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         let code = run(&args);
         assert_eq!(code, 0);
@@ -348,6 +389,7 @@ mod tests {
             force: false,
             store: "file".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -368,6 +410,7 @@ mod tests {
             force: true,
             store: "file".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         let code = run(&args);
         assert_eq!(code, 0);
@@ -389,6 +432,7 @@ mod tests {
             force: false,
             store: "file".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -408,6 +452,7 @@ mod tests {
             force: false,
             store: "file".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -428,6 +473,7 @@ mod tests {
             force: true,
             store: "file".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         let code = run(&args);
         assert_eq!(code, 0);
@@ -466,6 +512,7 @@ mod tests {
             force: false,
             store: "foobar".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -485,6 +532,7 @@ mod tests {
             force: false,
             store: "tpm".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -502,6 +550,7 @@ mod tests {
             force: false,
             store: "yubihsm".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -520,6 +569,7 @@ mod tests {
             force: false,
             store: "os-keyring".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -539,6 +589,7 @@ mod tests {
             force: false,
             store: "tpm".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         let code = run(&args);
         // Either way it is exit 2; what we assert is that no file was opened.
@@ -560,6 +611,7 @@ mod tests {
             force: false,
             store: "os-keyring".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         assert_eq!(run(&args), 0);
         let check = std::panic::catch_unwind(|| {
@@ -598,6 +650,7 @@ mod tests {
             force: false,
             store: "tpm".to_string(),
             tpm_pcrs: None,
+            tpm_policy_authority: None,
         };
         assert_eq!(run(&args), 0);
         let store = open_key_store("tpm", "tpm-op", Some(&output)).unwrap();
@@ -623,6 +676,7 @@ mod tests {
             force: true,
             store: "tpm".to_string(),
             tpm_pcrs: Some("23".into()),
+            tpm_policy_authority: None,
         };
         assert_eq!(run(&bound), 0);
         let sealed: invariant_core::keys::SealedKeyFile =
@@ -642,6 +696,7 @@ mod tests {
             force: false,
             store: "file".into(),
             tpm_pcrs: Some("0,7".into()),
+            tpm_policy_authority: None,
         };
         assert_eq!(run(&file_store), 2);
         assert!(!output.exists(), "nothing written");
@@ -649,6 +704,7 @@ mod tests {
             let bad = KeygenArgs {
                 store: "tpm".into(),
                 tpm_pcrs: Some("0,99".into()),
+                tpm_policy_authority: None,
                 ..file_store
             };
             assert_eq!(run(&bad), 2);
