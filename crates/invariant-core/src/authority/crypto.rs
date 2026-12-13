@@ -14,6 +14,32 @@ const AAD: &[u8] = b"";
 /// The protected header contains the algorithm (EdDSA) and the key id.
 /// The payload is the canonical JSON-serialized PCA claim.
 pub fn sign_pca(claim: &Pca, signing_key: &SigningKey) -> Result<SignedPca, AuthorityError> {
+    sign_pca_using(claim, |data| {
+        use ed25519_dalek::Signer;
+        Ok(signing_key.sign(data).to_bytes().to_vec())
+    })
+}
+
+/// [`sign_pca`] with any [`SigningIdentity`](crate::keys::SigningIdentity),
+/// such as a key in the OS keyring, a TPM or a YubiHSM.
+pub fn sign_pca_with(
+    claim: &Pca,
+    signer: &crate::keys::SigningIdentity,
+) -> Result<SignedPca, AuthorityError> {
+    sign_pca_using(claim, |data| {
+        signer
+            .sign(data)
+            .map(|sig| sig.to_bytes().to_vec())
+            .map_err(|e| AuthorityError::SigningFailed {
+                reason: e.to_string(),
+            })
+    })
+}
+
+fn sign_pca_using(
+    claim: &Pca,
+    sign: impl FnOnce(&[u8]) -> Result<Vec<u8>, AuthorityError>,
+) -> Result<SignedPca, AuthorityError> {
     let payload = serde_json::to_vec(claim).map_err(|e| AuthorityError::SerializationError {
         reason: e.to_string(),
     })?;
@@ -23,14 +49,23 @@ pub fn sign_pca(claim: &Pca, signing_key: &SigningKey) -> Result<SignedPca, Auth
         .key_id(claim.kid.as_bytes().to_vec())
         .build();
 
+    let mut sign = Some(sign);
+    let mut failure = None;
     let cose = CoseSign1Builder::new()
         .protected(protected)
         .payload(payload)
-        .create_signature(AAD, |data| {
-            use ed25519_dalek::Signer;
-            signing_key.sign(data).to_bytes().to_vec()
+        .create_signature(AAD, |data| match sign.take().map(|f| f(data)) {
+            Some(Ok(sig)) => sig,
+            Some(Err(e)) => {
+                failure = Some(e);
+                Vec::new()
+            }
+            None => Vec::new(),
         })
         .build();
+    if let Some(e) = failure {
+        return Err(e);
+    }
 
     let raw = cose
         .to_vec()

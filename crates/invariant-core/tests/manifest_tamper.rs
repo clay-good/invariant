@@ -135,3 +135,42 @@ fn wrong_key_rejects_signature() {
     let err = verify_manifest(&manifest, &other_vk).expect_err("must fail");
     assert!(matches!(err, ProofPackageError::SignatureInvalid { .. }));
 }
+
+#[derive(Debug)]
+struct BrokenStore;
+impl invariant_core::keys::KeyStore for BrokenStore {
+    fn kid(&self) -> &str {
+        "broken"
+    }
+    fn sign(&self, _: &[u8]) -> Result<Vec<u8>, invariant_core::keys::KeyStoreError> {
+        Err(invariant_core::keys::KeyStoreError::Unavailable {
+            reason: "device unplugged".into(),
+        })
+    }
+    fn verifying_key(
+        &self,
+    ) -> Result<ed25519_dalek::VerifyingKey, invariant_core::keys::KeyStoreError> {
+        Ok(deterministic_keypair().1)
+    }
+    fn backend_name(&self) -> &str {
+        "broken"
+    }
+}
+
+#[test]
+fn manifest_signed_through_a_key_store_matches_and_failures_surface() {
+    use invariant_core::keys::{FileKeyStore, KeyStore, SigningIdentity};
+    use invariant_core::proof_package::sign_manifest_with;
+    let (sk, vk) = deterministic_keypair();
+    let store: Box<dyn KeyStore> = Box::new(FileKeyStore::from_signing_key("k".into(), sk.clone()));
+    let mut via_store = fixture_manifest();
+    sign_manifest_with(&mut via_store, &SigningIdentity::from(store), "k".into()).unwrap();
+    verify_manifest(&via_store, &vk).unwrap();
+    let mut via_key = fixture_manifest();
+    sign_manifest(&mut via_key, &sk, "k".into()).unwrap();
+    assert_eq!(via_store.manifest_signature, via_key.manifest_signature);
+
+    let broken = SigningIdentity::from(Box::new(BrokenStore) as Box<dyn KeyStore>);
+    let err = sign_manifest_with(&mut fixture_manifest(), &broken, "k".into()).unwrap_err();
+    assert!(matches!(err, ProofPackageError::Signing { .. }), "{err:?}");
+}

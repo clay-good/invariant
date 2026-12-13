@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `--key-store` / `--key-id` on `robotics serve`, `intent`, `profile
+  sign` and `assemble`, matching `validate`. `serve --trust-plane` still
+  requires `file`. New `sign_pca_with` and `sign_manifest_with` sign PCAs
+  and proof-package manifests with any `SigningIdentity`.
 - `invariant robotics validate --key-store {file|os-keyring|tpm|yubihsm}`
   (with `--key-id` for yubihsm) signs verdicts, actuation commands and the
   audit log with a key store instead of a secret key file. For
@@ -96,6 +100,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   pass a `SigningKey` compile unchanged. `build_signed_actuation_command`
   takes `&SigningIdentity`. New error variants `ValidatorError::Signing`
   and `AuditError::Signing` report a key store that failed to sign.
+- `ManifestInputs::signing_key` is now `Option<(SigningIdentity, String)>`.
+  New error variants `AuthorityError::SigningFailed` and
+  `ProofPackageError::Signing`. `serve` no longer keeps extra raw copies
+  of the key bytes; the inline `zeroizing` helper it needed is removed
+  (`SigningKey` zeroizes itself on drop).
 - `TpmKeyStore::new(kid)` (a stub) is replaced by `TpmKeyStore::seal` /
   `TpmKeyStore::open`; `open_key_store("tpm", kid, path)` now requires the
   sealed file path and checks its kid.

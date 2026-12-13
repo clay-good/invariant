@@ -101,6 +101,8 @@ pub struct AssembleArgs {
     /// printed to stderr.
     #[arg(long, value_name = "PATH")]
     pub key: Option<PathBuf>,
+    #[command(flatten)]
+    pub key_store: crate::key_source::KeyStoreArgs,
 
     /// Public key file used for the post-write self-verify step.
     /// Required if `--key` is supplied; without `--key` it is a no-op
@@ -258,8 +260,8 @@ pub fn run(args: &AssembleArgs) -> i32 {
 
     // 7. Optionally load the signing key.
     let signing_key = match args.key.as_deref() {
-        Some(path) => match load_signing_key(path) {
-            Ok(pair) => Some(pair),
+        Some(path) => match args.key_store.load(path) {
+            Ok(signer) => Some((signer.identity, signer.kid)),
             Err(e) => {
                 eprintln!("error: --key: {e}");
                 return 2;
@@ -799,12 +801,6 @@ fn merkle_root_hex(jsonl: &str) -> Result<String, String> {
     Ok(hex)
 }
 
-fn load_signing_key(path: &Path) -> Result<(ed25519_dalek::SigningKey, String), String> {
-    let kf = crate::key_file::load_key_file(path)?;
-    let (sk, _vk, kid) = crate::key_file::load_signing_key(&kf)?;
-    Ok((sk, kid))
-}
-
 fn self_verify(package_dir: &Path, pubkey_path: &Path) -> Result<(), String> {
     let manifest_json = std::fs::read_to_string(package_dir.join("manifest.json"))
         .map_err(|e| format!("read manifest.json: {e}"))?;
@@ -944,6 +940,7 @@ mod tests {
             shards: PathBuf::from("/nonexistent/shards"),
             output: PathBuf::from("/tmp/out"),
             key: None,
+            key_store: Default::default(),
             public_key: None,
             metadata: vec![],
             campaign_name: None,
@@ -965,6 +962,7 @@ mod tests {
             shards,
             output: temp.path().join("out"),
             key: None,
+            key_store: Default::default(),
             public_key: None,
             metadata: vec![],
             campaign_name: None,
@@ -988,6 +986,7 @@ mod tests {
             shards,
             output,
             key: None,
+            key_store: Default::default(),
             public_key: None,
             metadata: vec![],
             campaign_name: None,
@@ -1009,6 +1008,7 @@ mod tests {
             shards,
             output: output.clone(),
             key: None,
+            key_store: Default::default(),
             public_key: None,
             metadata: vec![],
             campaign_name: Some("test_campaign".into()),
@@ -1043,6 +1043,7 @@ mod tests {
             shards,
             output: output.clone(),
             key: Some(key_path),
+            key_store: Default::default(),
             public_key: Some(pub_path),
             metadata: vec!["run_id=abc-123".into(), "operator=ci".into()],
             campaign_name: None,
@@ -1078,6 +1079,7 @@ mod tests {
             shards,
             output,
             key: Some(key_path),
+            key_store: Default::default(),
             public_key: Some(pub_path),
             metadata: vec![],
             campaign_name: None,
@@ -1182,6 +1184,7 @@ mod tests {
             shards,
             output,
             key: None,
+            key_store: Default::default(),
             public_key: None,
             metadata: vec![],
             campaign_name: Some("test_campaign".into()),

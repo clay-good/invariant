@@ -68,6 +68,13 @@ pub enum ProofPackageError {
         reason: String,
     },
 
+    /// The signing key or key store failed to sign the manifest.
+    #[error("manifest signing failed: {reason}")]
+    Signing {
+        /// Underlying key-store error.
+        reason: String,
+    },
+
     /// JCS canonicalization failed while computing the signing preimage.
     #[error("manifest canonicalization failed: {reason}")]
     Canonicalization {
@@ -184,13 +191,30 @@ pub fn sign_manifest(
     signing_key: &ed25519_dalek::SigningKey,
     signer_kid: String,
 ) -> Result<(), ProofPackageError> {
+    sign_manifest_with(
+        manifest,
+        &crate::keys::SigningIdentity::from(signing_key.clone()),
+        signer_kid,
+    )
+}
+
+/// [`sign_manifest`] with any [`SigningIdentity`](crate::keys::SigningIdentity),
+/// such as a key in the OS keyring, a TPM or a YubiHSM.
+pub fn sign_manifest_with(
+    manifest: &mut ProofPackageManifest,
+    signer: &crate::keys::SigningIdentity,
+    signer_kid: String,
+) -> Result<(), ProofPackageError> {
     use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine};
-    use ed25519_dalek::Signer;
     // Clear any pre-existing signature so we always sign the unsigned form.
     manifest.manifest_signature = None;
     manifest.manifest_signer_kid = None;
     let preimage = canonical_json(manifest)?;
-    let sig = signing_key.sign(&preimage);
+    let sig = signer
+        .sign(&preimage)
+        .map_err(|e| ProofPackageError::Signing {
+            reason: e.to_string(),
+        })?;
     manifest.manifest_signature = Some(STANDARD_NO_PAD.encode(sig.to_bytes()));
     manifest.manifest_signer_kid = Some(signer_kid);
     Ok(())
@@ -472,14 +496,14 @@ pub struct PackageInputs {
     /// writes the value to `integrity/merkle_root.txt` and records it on
     /// the manifest. v11 1.3.
     pub merkle_root_hex: Option<String>,
-    /// Optional Ed25519 signing key + KID for the manifest signature
+    /// Optional signing key (in memory or a key store) + KID for the manifest signature
     /// (v11 1.4). When `Some`, `assemble` JCS-canonicalizes the manifest
     /// (with `manifest_signature` cleared), signs the preimage, stamps
     /// `manifest_signature` / `manifest_signer_kid` on the manifest, and
     /// writes `manifest.sig` (base64-no-padding, no trailing newline)
     /// alongside `manifest.json`. When `None`, the manifest is left
     /// unsigned and `assemble` logs a `tracing::warn!`.
-    pub signing_key: Option<(ed25519_dalek::SigningKey, String)>,
+    pub signing_key: Option<(crate::keys::SigningIdentity, String)>,
 }
 
 /// Assemble a proof package directory from the given inputs.
@@ -608,7 +632,7 @@ pub fn assemble(inputs: &PackageInputs, output_dir: &Path) -> Result<ProofPackag
     // v11 1.4: optionally sign the manifest (JCS canonicalization →
     // Ed25519 → base64-no-padding) and write `manifest.sig` alongside.
     if let Some((key, kid)) = &inputs.signing_key {
-        sign_manifest(&mut manifest, key, kid.clone())
+        sign_manifest_with(&mut manifest, key, kid.clone())
             .map_err(|e| format!("sign manifest: {e}"))?;
         let sig = manifest
             .manifest_signature

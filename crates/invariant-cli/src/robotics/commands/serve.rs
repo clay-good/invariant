@@ -35,8 +35,17 @@ const MAX_CONCURRENT_REQUESTS: usize = 64;
 pub struct ServeArgs {
     #[arg(long, value_name = "PROFILE_FILE")]
     pub profile: PathBuf,
+    /// Key file. With `--key-store` other than `file`: the public key file
+    /// (os-keyring), the sealed key file (tpm) or the device config (yubihsm).
     #[arg(long, value_name = "KEY_FILE")]
     pub key: PathBuf,
+    /// Where the signing key lives: `file|os-keyring|tpm|yubihsm`.
+    /// `--trust-plane` needs `file`.
+    #[arg(long, value_name = "STORE", default_value = "file")]
+    pub key_store: String,
+    /// Key id, required with `--key-store yubihsm`.
+    #[arg(long, value_name = "KID")]
+    pub key_id: Option<String>,
     /// TCP port for the embedded Trust Plane. Ports below 1024 require elevated
     /// privileges; use values >= 1024 for unprivileged operation (P3-10).
     #[arg(long, default_value = "8080", value_parser = clap::value_parser!(u16).range(1024..))]
@@ -113,8 +122,9 @@ pub struct ServeArgs {
 struct AppState {
     config: ValidatorConfig,
     trust_plane: bool,
-    /// Signing key stored directly to avoid reconstructing it on every request.
-    signing_key: SigningKey,
+    /// Raw key for trust-plane PCA forging; `None` unless the key store is
+    /// `file` (startup rejects `--trust-plane` without it).
+    signing_key: Option<SigningKey>,
     kid: String,
     watchdog: Option<RwLock<WatchdogInner>>,
     boot_instant: Instant,
@@ -598,7 +608,15 @@ async fn handle_validate(
 
     // In trust-plane mode, auto-issue a self-signed PCA chain.
     if state.trust_plane {
-        forge_authority(&mut cmd, &state.signing_key, &state.kid, "trust-plane").map_err(|e| {
+        let Some(signing_key) = state.signing_key.as_ref() else {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ErrorResponse {
+                    error: "trust-plane needs a file key".into(),
+                }),
+            ));
+        };
+        forge_authority(&mut cmd, signing_key, &state.kid, "trust-plane").map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ErrorResponse {
@@ -961,39 +979,35 @@ async fn run_server(args: &ServeArgs) -> i32 {
         }
     };
 
-    // Load key file.
-    let kf = match crate::key_file::load_key_file(&args.key) {
-        Ok(kf) => kf,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 2;
-        }
-    };
-    let (signing_key, verifying_key, kid) = match crate::key_file::load_signing_key(&kf) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 2;
-        }
-    };
-
-    // Keep a copy of the raw bytes solely for constructing the watchdog's
-    // independent SigningKey; the AppState will own the primary key directly.
-    // Wrapped in a Zeroizing guard so key bytes are wiped on drop (Finding 36).
-    let signing_key_bytes = zeroizing::Zeroizing::new(signing_key.to_bytes());
+    // Load the signing key from the selected store.
+    let signer =
+        match crate::key_source::load_signer(&args.key_store, &args.key, args.key_id.as_deref()) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 2;
+            }
+        };
+    if args.trust_plane && signer.raw.is_none() {
+        eprintln!("error: --trust-plane needs --key-store file (it self-signs authority chains)");
+        return 2;
+    }
+    let kid = signer.kid.clone();
+    let verifying_key = signer.verifying_key;
 
     // Build trusted keys.
     let mut trusted_keys = HashMap::new();
     trusted_keys.insert(kid.clone(), verifying_key);
 
     // Build validator config.
-    let config = match ValidatorConfig::new(profile, trusted_keys, signing_key, kid.clone()) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 2;
-        }
-    };
+    let config =
+        match ValidatorConfig::new(profile, trusted_keys, signer.identity.clone(), kid.clone()) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 2;
+            }
+        };
 
     // Optionally enable continuous adversarial monitoring.
     let config = if args.threat_scoring {
@@ -1003,9 +1017,7 @@ async fn run_server(args: &ServeArgs) -> i32 {
         config
     };
 
-    // Reconstruct a separate SigningKey for AppState (ValidatorConfig consumed the
-    // original above); the watchdog gets its own independent copy.
-    let app_signing_key = SigningKey::from_bytes(&signing_key_bytes);
+    let app_signing_key = signer.raw.clone();
 
     let boot_instant = Instant::now();
 
@@ -1014,8 +1026,13 @@ async fn run_server(args: &ServeArgs) -> i32 {
     // Optionally create watchdog.
     let watchdog = if args.watchdog_timeout_ms > 0 {
         let safe_stop = config.profile().safe_stop_profile.clone();
-        let wd_sk = SigningKey::from_bytes(&signing_key_bytes);
-        let wd = Watchdog::new(args.watchdog_timeout_ms, safe_stop, wd_sk, kid.clone(), 0);
+        let wd = Watchdog::new(
+            args.watchdog_timeout_ms,
+            safe_stop,
+            signer.identity.clone(),
+            kid.clone(),
+            0,
+        );
         Some(RwLock::new(WatchdogInner {
             watchdog: wd,
             boot_instant,
@@ -1055,9 +1072,9 @@ async fn run_server(args: &ServeArgs) -> i32 {
                 return 2;
             }
         };
-        let audit_sk = SigningKey::from_bytes(&signing_key_bytes);
         eprintln!("info: audit logging to {:?}", audit_path);
-        let mut logger = invariant_robotics::audit::AuditLogger::new(file, audit_sk, kid.clone());
+        let mut logger =
+            invariant_robotics::audit::AuditLogger::new(file, signer.identity.clone(), kid.clone());
         // Install the persistent half of the BindingContext (session + a
         // placeholder executor). monotonic_nanos + wall_clock_rfc3339 are
         // refreshed before every append via `refresh_audit_binding`.
@@ -1273,10 +1290,10 @@ async fn run_server(args: &ServeArgs) -> i32 {
                     // independent ValidatorConfig. The bridge gets its own config so
                     // the HTTP AppState is not disturbed.
                     let mut tk = HashMap::new();
-                    tk.insert(state.kid.clone(), state.signing_key.verifying_key());
+                    tk.insert(state.kid.clone(), verifying_key);
                     tk
                 },
-                SigningKey::from_bytes(&signing_key_bytes),
+                signer.identity.clone(),
                 state.kid.clone(),
             )
             .expect("bridge validator config"),
@@ -1482,7 +1499,7 @@ mod tests {
         Arc::new(AppState {
             config,
             trust_plane,
-            signing_key: app_signing_key,
+            signing_key: Some(app_signing_key),
             kid,
             watchdog,
             boot_instant,
@@ -2080,6 +2097,8 @@ mod tests {
         let args = ServeArgs {
             profile,
             key,
+            key_store: "file".into(),
+            key_id: None,
             port: 8080,
             trust_plane: false,
             watchdog_timeout_ms: 0,
@@ -2113,6 +2132,8 @@ mod tests {
         let args = ServeArgs {
             profile,
             key,
+            key_store: "file".into(),
+            key_id: None,
             port: 8080,
             trust_plane: false,
             watchdog_timeout_ms: 0,
@@ -2140,6 +2161,8 @@ mod tests {
         let args = ServeArgs {
             profile: dir.path().join("p.json"),
             key: dir.path().join("k.json"),
+            key_store: "file".into(),
+            key_id: None,
             port: 8080,
             trust_plane: false,
             watchdog_timeout_ms: 0,
@@ -2169,6 +2192,8 @@ mod tests {
         let args = ServeArgs {
             profile: dir.path().join("p.json"),
             key: dir.path().join("k.json"),
+            key_store: "file".into(),
+            key_id: None,
             port: 8080,
             trust_plane: false,
             watchdog_timeout_ms: 0,
@@ -2219,6 +2244,8 @@ mod tests {
         let args = ServeArgs {
             profile: dir.path().join("nonexistent_profile.json"),
             key: dir.path().join("key.json"),
+            key_store: "file".into(),
+            key_id: None,
             port: 1025,
             trust_plane: false,
             watchdog_timeout_ms: 0,
@@ -2250,6 +2277,8 @@ mod tests {
         let args = ServeArgs {
             profile: profile_path,
             key: dir.path().join("nonexistent_key.json"),
+            key_store: "file".into(),
+            key_id: None,
             port: 1025,
             trust_plane: false,
             watchdog_timeout_ms: 0,
@@ -2279,6 +2308,8 @@ mod tests {
         let args = ServeArgs {
             profile: profile_path,
             key: dir.path().join("key.json"),
+            key_store: "file".into(),
+            key_id: None,
             port: 1025,
             trust_plane: false,
             watchdog_timeout_ms: 0,
@@ -2341,7 +2372,7 @@ mod tests {
         Arc::new(AppState {
             config,
             trust_plane: true, // auto-sign PCA
-            signing_key: app_signing_key,
+            signing_key: Some(app_signing_key),
             kid,
             watchdog: None,
             boot_instant: Instant::now(),
@@ -2597,7 +2628,7 @@ mod tests {
         Arc::new(AppState {
             config,
             trust_plane: true,
-            signing_key: app_signing_key,
+            signing_key: Some(app_signing_key),
             kid,
             watchdog: None,
             boot_instant: Instant::now(),
@@ -2788,7 +2819,7 @@ mod tests {
                 ValidatorConfig::new(profile, keys, sk, kid.clone()).unwrap()
             },
             trust_plane: false,
-            signing_key: SigningKey::generate(&mut UnwrapErr(SysRng)),
+            signing_key: Some(SigningKey::generate(&mut UnwrapErr(SysRng))),
             kid: "test".into(),
             watchdog: None,
             boot_instant: Instant::now(),
@@ -2936,7 +2967,7 @@ mod tests {
         Arc::new(AppState {
             config,
             trust_plane: true,
-            signing_key: app_signing_key,
+            signing_key: Some(app_signing_key),
             kid,
             watchdog: None,
             boot_instant: Instant::now(),
@@ -3405,44 +3436,5 @@ mod tests {
         let err: ErrorResponse = serde_json::from_slice(&body_bytes).unwrap();
         assert!(err.error.contains("B3 monotonic binding"));
         assert!(err.error.contains("not a u64"));
-    }
-}
-
-// Inline Zeroizing wrapper (avoids adding a new crate dependency).
-// This is a minimal implementation that zeroes memory on drop.
-mod zeroizing {
-    /// Wraps a value in a guard that zeroes the memory on drop.
-    pub struct Zeroizing<T: ZeroizeOnDrop>(T);
-
-    pub trait ZeroizeOnDrop {
-        fn zeroize(&mut self);
-    }
-
-    impl ZeroizeOnDrop for [u8; 32] {
-        fn zeroize(&mut self) {
-            // Best-effort zeroing without unsafe. In debug builds the fill is
-            // never elided; in release builds the Drop barrier makes it very
-            // unlikely to be optimized away.
-            self.fill(0);
-        }
-    }
-
-    impl<T: ZeroizeOnDrop> Zeroizing<T> {
-        pub fn new(value: T) -> Self {
-            Self(value)
-        }
-    }
-
-    impl<T: ZeroizeOnDrop> std::ops::Deref for Zeroizing<T> {
-        type Target = T;
-        fn deref(&self) -> &T {
-            &self.0
-        }
-    }
-
-    impl<T: ZeroizeOnDrop> Drop for Zeroizing<T> {
-        fn drop(&mut self) {
-            self.0.zeroize();
-        }
     }
 }
