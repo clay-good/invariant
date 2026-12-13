@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Wire-shape red-team harness
+  (`crates/invariant-fuzz/src/robotics/protocol/wire.rs`) covering campaign
+  spec IDs N-03 (grammar-based fuzzing) and N-09 (type confusion) against
+  the raw JSON form of a `Command`.
+- Spec-ID coverage is now a hard test: every ID in
+  `docs/robotics/spec-15m-campaign.md` must be covered by a generator or a
+  registered out-of-band harness. 105/106 covered; N-05 (differential
+  fuzzing against a reference validator) is the one known gap.
+
+### Security
+- P1 (joint limits) now rejects a command that names the same joint more
+  than once. Previously each copy was range-checked on its own, so an
+  ambiguous command could be approved.
+
 ## [0.0.3] - 2026-05-19
 
 ### Changed

@@ -1,6 +1,6 @@
 // P1: Joint position limits check
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::models::command::JointState;
 use crate::models::profile::{JointDefinition, RealWorldMargins};
@@ -14,6 +14,9 @@ use crate::models::verdict::CheckResult;
 ///
 /// Each [`JointState`] in `joints` is matched to a [`JointDefinition`] by name.
 /// A joint state with no matching definition is treated as a violation (unknown joint).
+/// A joint name that appears more than once is a violation (duplicate joint): the
+/// command is ambiguous about which value the actuator should take, and the
+/// fail-closed principle treats ambiguity as rejection.
 /// If `joints` is empty the check passes trivially.
 pub fn check_joint_limits(
     joints: &[JointState],
@@ -24,8 +27,16 @@ pub fn check_joint_limits(
         definitions.iter().map(|d| (d.name.as_str(), d)).collect();
 
     let mut violations: Vec<String> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::with_capacity(joints.len());
 
     for state in joints {
+        if !seen.insert(state.name.as_str()) {
+            violations.push(format!(
+                "'{}': duplicate joint (name appears more than once)",
+                state.name
+            ));
+            continue;
+        }
         match def_map.get(state.name.as_str()) {
             None => {
                 violations.push(format!(

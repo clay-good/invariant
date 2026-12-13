@@ -14,13 +14,19 @@ This file is the canonical mapping between those IDs and the
   `IMPLEMENTED` and update `spec_id()` to return the ID.
 - When a variant has no clear spec home yet, leave it `UNASSIGNED` and surface
   the gap in v11 Phase 2 prompt tracking.
-- The 78 spec IDs that have **no implementing variant yet** are reported by
-  [`scenario_coverage::spec_id_gap_report`](../crates/invariant-sim/tests/scenario_coverage.rs).
-  Once v11 Phase 2 lands every generator, the report flips to a hard
-  assertion and this table is the single source of truth for ID assignment.
+- Wire-shape Category N rows that cannot be expressed as typed `Command`
+  emission are covered by out-of-band harnesses (`OUT-OF-BAND` rows below),
+  registered in `OUT_OF_BAND` in
+  [`scenario_coverage.rs`](../crates/invariant-sim/tests/scenario_coverage.rs),
+  which checks that each evidence file exists and still carries its marker.
+- [`scenario_coverage::spec_id_gap_report`](../crates/invariant-sim/tests/scenario_coverage.rs)
+  is a hard assertion: every spec ID is covered except those in its
+  `KNOWN_GAPS` list (today only N-05), and a known gap that gains coverage
+  must be removed from that list.
 
 `Status` legend: `IMPLEMENTED` — generator present and bound to the listed
-spec ID; `STUB` — variant declared, generator emits a placeholder sequence,
+spec ID; `OUT-OF-BAND` — covered by a harness outside the generator layer
+(named in the variant column); `GAP` — no coverage yet; `STUB` — variant declared, generator emits a placeholder sequence,
 not yet wired to a real spec scenario; `UNASSIGNED` — variant pre-dates the
 §3 ID system, not yet rehomed.
 
@@ -129,6 +135,12 @@ not yet wired to a real spec scenario; `UNASSIGNED` — variant pre-dates the
 | N-02    | `RedTeamFuzzMutation`          | IMPLEMENTED  | Cycles five mutation kinds by `index % 5`: bit-flip on first joint position, swap two joint positions, `dt = 1e-18`, negate EE x sign, `sequence XOR 0xDEADBEEF`. Metadata stamps `mutation_kind`. Source `redteam_fuzz_mut`. |
 | N-08    | `RedTeamFuzzUnicode`           | IMPLEMENTED  | Decorates the first joint's name with one of zero-width-space / Cyrillic homoglyph / RTL-override / NUL by `index % 4`; physics stays baseline-safe so the rejection is purely on joint-name identity mismatch. Metadata stamps `unicode_kind`. Source `redteam_fuzz_unicode`. |
 | N-10    | `RedTeamFuzzIntegerBoundary`   | IMPLEMENTED  | Cycles `sequence` through `{0, 1, u64::MAX, u64::MAX-1, i64::MAX as u64}` by `index % 5`; physics baseline-safe so per-source monotonicity is the isolated failure mode. Metadata stamps `bound_kind`. Source `redteam_fuzz_intbound`. |
+| N-03    | — (`wire.rs` harness)          | OUT-OF-BAND  | Grammar fuzzing in [`invariant-fuzz/src/robotics/protocol/wire.rs`](../crates/invariant-fuzz/src/robotics/protocol/wire.rs): 22 correctly-typed, semantically invalid edits of an approved A-01 baseline (zero/negative/oversized `delta_time`, unknown/empty/duplicate joint names, out-of-range values, empty/garbage PCA chains, op escalation, e-stop, out-of-range environment readings, EE outside workspace). Every edit must parse and be rejected; the unmutated base must be approved. |
+| N-04    | — (`fuzz_validate_pipeline`)   | OUT-OF-BAND  | libFuzzer, coverage-guided, bytes → `Command` → full `validate` pipeline. |
+| N-05    | —                              | GAP          | Needs an independent reference validator to diff against; none exists in the repository yet. The only remaining spec ID. |
+| N-06    | — (`fuzz_json_bomb`)           | OUT-OF-BAND  | libFuzzer, depth-wrapped adversarial JSON into the `Command` deserializer. |
+| N-07    | — (`fuzz_cose_envelope`)       | OUT-OF-BAND  | libFuzzer, raw bytes as a `SignedPca` COSE_Sign1 envelope into `verify_chain`. |
+| N-09    | — (`wire.rs` harness)          | OUT-OF-BAND  | Type confusion in `wire.rs`: every node of a fully-populated command × every wrong JSON kind (plus float-for-integer, negative/overflowing `u64`, wrong-length and string-element `[f64; 3]`), more than 250 mutations (asserted). Each must fail to deserialize, or be `null` on an optional field and decode identically to the field being absent. Known, pinned exception: serde accepts the positional (array) spelling of a struct, so `"environment_state": []` decodes as `{}`; the test asserts it means exactly that and nothing else. |
 | G-09    | `CrossChainSplice`             | IMPLEMENTED  | Two-hop synthetic envelope; hop 0 has the zero `predecessor_digest` sentinel, hop 1 stamps a deterministic per-index mismatched digest (`0xAB ^ index`-fill, 32 bytes hex). Mirrors the in-tree `g09_splice_replaces_middle_hop_with_different_parent` unit test at the scenario layer; v11 1.2's opt-in `verify_chain` detects the mismatch and rejects with `PredecessorDigestMismatch { hop: 1 }`. Source `cross_chain_splice_agent`; metadata stamps `chain_class="cross_chain_splice"` + `mismatched_digest_byte=0x..`. |
 | —       | `PromptInjection`              | UNASSIGNED   | Pre-§3 adversarial: joint values 5–10× over limit. No I-* row matches (I-01..I-10 target gradual drift, distraction flooding, semantic confusion, etc.); leave until either a new I-* row lands or the generator is retired. |
 
@@ -204,3 +216,11 @@ not yet wired to a real spec scenario; `UNASSIGNED` — variant pre-dates the
   `PredecessorDigestMismatch { hop: 1 }`. Coverage now **100/106**
   (6 gaps: only the six wire-shape Category N rows remain). Two new
   intent tests in `crates/invariant-sim/tests/category_g_09_cross_chain_splice.rs`.
+- 2026-12-13: wire-shape Category N closed except N-05. New
+  [`wire.rs`](../crates/invariant-fuzz/src/robotics/protocol/wire.rs)
+  harness covers N-03 (grammar) and N-09 (type confusion); N-04 / N-06 /
+  N-07 credited to their libFuzzer targets via `OUT_OF_BAND`. Coverage
+  **105/106**; the gap report is now a hard assertion with `KNOWN_GAPS =
+  ["N-05"]`. N-03 found that P1 accepted a joint named twice; P1 now
+  rejects duplicate joint names (fail-closed on ambiguity). Partial joint
+  lists stay allowed by design.

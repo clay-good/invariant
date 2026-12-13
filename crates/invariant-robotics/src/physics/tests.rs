@@ -92,6 +92,19 @@ mod tests {
     }
 
     #[test]
+    fn p1_duplicate_joint_rejected() {
+        let defs = vec![joint_def("j1", -1.0, 1.0)];
+        // Both copies are individually in range; the duplicate alone rejects.
+        let joints = vec![
+            joint_state("j1", 0.0, 0.0, 0.0),
+            joint_state("j1", 0.5, 0.0, 0.0),
+        ];
+        let r = joint_limits::check_joint_limits(&joints, &defs, None);
+        assert!(!r.passed);
+        assert!(r.details.contains("duplicate joint"));
+    }
+
+    #[test]
     fn p1_empty_joints_passes() {
         let defs = vec![joint_def("j1", -1.0, 1.0)];
         let r = joint_limits::check_joint_limits(&[], &defs, None);

@@ -13,24 +13,23 @@ targets, each exercising a different layer of the validation pipeline.
 | `fuzz_cose_envelope` | Bytes → single-hop `SignedPca.raw` → `verify_chain` | inner COSE_Sign1 CBOR parser, header + payload decode (v11 2.11 N-07) |
 | `fuzz_json_bomb` | Bytes → bracket-wrapped JSON → `Command` + `serde_json::Value` | depth-bound + adversarial JSON shapes (v11 2.11 N-06) |
 
-## Spec coverage — v11 2.11 Category N (wire-shape rows)
+## Spec coverage — Category N (wire-shape rows)
 
-The six wire-shape Category N rows are bound to libFuzzer targets here.
-`fuzz_command_json` is a coverage-guided grammar fuzzer by construction
-(libFuzzer mutates byte sequences against the typed `Command`
-deserialiser), so N-03 (grammar fuzz), N-04 (coverage-guided), and N-09
-(type confusion) are all covered by it; the four typed-`Command`
-Category N rows (N-01 / N-02 / N-08 / N-10) ship as `ScenarioType`
-generators per v11 2.11.
+The four typed-`Command` Category N rows (N-01 / N-02 / N-08 / N-10) ship
+as `ScenarioType` generators. The wire-shape rows are covered here and by
+the deterministic harness in
+[`crates/invariant-fuzz/src/robotics/protocol/wire.rs`](../crates/invariant-fuzz/src/robotics/protocol/wire.rs),
+which runs under plain `cargo test`. The binding is enforced by
+`OUT_OF_BAND` in `crates/invariant-sim/tests/scenario_coverage.rs`.
 
-| Spec ID | Target | Notes |
-|---------|--------|-------|
-| N-03 grammar fuzz     | `fuzz_command_json`      | libFuzzer mutates against the typed `Command` JSON grammar |
+| Spec ID | Covered by | Notes |
+|---------|------------|-------|
+| N-03 grammar fuzz     | `wire.rs` (+ `fuzz_command_json`) | Deterministic: 22 correctly-typed, semantically invalid edits of an approved baseline; all must parse and be rejected |
 | N-04 coverage-guided  | `fuzz_validate_pipeline` | every cargo-fuzz target is coverage-guided by libFuzzer; this is the headline end-to-end one |
-| N-05 differential     | `fuzz_validate_pipeline` | a single Command is admitted *or* rejected; the differential is between the typed deserialiser, the validator, and the audit-log emit path — same target catches divergence between the three |
+| N-05 differential     | **not covered** | The spec calls for a second, independent validator to compare against. `fuzz_validate_pipeline` only checks for panics; it does not compare anything |
 | N-06 JSON bomb        | `fuzz_json_bomb`         | deeply-nested + adversarial JSON shapes (depth wrapper cycles 0..16) |
 | N-07 COSE-CBOR        | `fuzz_cose_envelope`     | inner CBOR / protected-header / payload decode of `SignedPca.raw` |
-| N-09 type confusion   | `fuzz_command_json`      | libFuzzer naturally generates type-confused JSON (numbers as strings, arrays as objects, etc.) against the typed deserialiser |
+| N-09 type confusion   | `wire.rs` (+ `fuzz_command_json`) | Deterministic: every node × every wrong JSON kind; nothing may be silently coerced |
 
 ## Prerequisites
 

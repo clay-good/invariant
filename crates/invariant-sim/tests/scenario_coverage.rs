@@ -1,14 +1,50 @@
-//! Spec-ID coverage report for `ScenarioType` variants (v12-N-1).
+//! Spec-ID coverage for `docs/robotics/spec-15m-campaign.md` §3 (v12-N-1).
 //!
-//! Today the gap report is non-failing — adversarial scenarios that pre-date
-//! the §3 ID system are still "unassigned". Once v11 Phase 2 lands a generator
-//! for every spec ID, flip the eprintln-style report below into a hard
-//! `assert!` so silent regressions stop being possible.
+//! A spec ID is covered either by a `ScenarioType` generator (`spec_id()`)
+//! or, for the wire-shape Category N rows that cannot be expressed as typed
+//! `Command` emission, by an out-of-band harness listed in [`OUT_OF_BAND`].
+//! The gap report is a hard assertion: every spec ID must be covered except
+//! the ones in [`KNOWN_GAPS`], and a known gap that gains coverage must be
+//! removed from that list.
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
 use invariant_sim::robotics::scenario::ScenarioType;
+
+/// Spec IDs covered outside the `ScenarioType` generator layer:
+/// `(spec ID, workspace-relative evidence file, marker that must appear in it)`.
+const OUT_OF_BAND: &[(&str, &str, &str)] = &[
+    // Grammar-based fuzzing: correctly-typed, semantically invalid JSON;
+    // every mutation must parse and be rejected while the base is approved.
+    (
+        "N-03",
+        "crates/invariant-fuzz/src/robotics/protocol/wire.rs",
+        "fn n_03_grammar_mutations_parse_and_are_rejected",
+    ),
+    // Coverage-guided fuzzing: libFuzzer over the full validate pipeline.
+    (
+        "N-04",
+        "fuzz/fuzz_targets/fuzz_validate_pipeline.rs",
+        "VALIDATOR.validate(",
+    ),
+    // JSON bomb: depth-wrapped adversarial JSON into the deserializer.
+    ("N-06", "fuzz/fuzz_targets/fuzz_json_bomb.rs", "N-06"),
+    // COSE/CBOR: raw bytes as a `SignedPca` envelope into `verify_chain`.
+    ("N-07", "fuzz/fuzz_targets/fuzz_cose_envelope.rs", "N-07"),
+    // Type confusion: every node of a fully-populated command x every
+    // wrong JSON kind; nothing may be silently coerced.
+    (
+        "N-09",
+        "crates/invariant-fuzz/src/robotics/protocol/wire.rs",
+        "fn n_09_type_confusion_never_coerces",
+    ),
+];
+
+/// Spec IDs with no coverage yet. Shrink only.
+/// - N-05 needs an independent reference validator to diff against; no
+///   reference implementation exists in the repository yet.
+const KNOWN_GAPS: &[&str] = &["N-05"];
 
 /// Step 1: `Scenario::all()` enumerates the full variant set with no duplicates.
 ///
@@ -51,9 +87,8 @@ fn every_spec_id_is_unassigned_or_well_formed() {
     }
 }
 
-/// Step 3: report which spec IDs in `docs/spec-15m-campaign.md` have no
-/// implementing variant yet. Non-failing today; promote to a hard assert
-/// once v11 Phase 2 closes (see N-1 prompt).
+/// Step 3: every spec ID in `docs/robotics/spec-15m-campaign.md` is covered
+/// by a generator or an out-of-band harness, except [`KNOWN_GAPS`].
 #[test]
 fn spec_id_gap_report() {
     let spec_ids = extract_spec_ids_from_campaign_doc();
@@ -70,6 +105,9 @@ fn spec_id_gap_report() {
             implemented.insert(id);
         }
     }
+    for &(id, _, _) in OUT_OF_BAND {
+        implemented.insert(id);
+    }
 
     let missing: Vec<String> = spec_ids
         .iter()
@@ -83,15 +121,46 @@ fn spec_id_gap_report() {
         spec_ids.len(),
         missing.len()
     );
-    if !missing.is_empty() {
-        eprintln!("missing spec IDs (non-failing; tracked by v11 Phase 2):");
-        for id in &missing {
-            eprintln!("  - {id}");
-        }
+    for id in &missing {
+        eprintln!("  - {id}");
     }
 
-    // TODO(spec-v11 Phase 2): replace this with `assert!(missing.is_empty())`
-    // once generators for every category land.
+    let unexpected: Vec<&String> = missing
+        .iter()
+        .filter(|id| !KNOWN_GAPS.contains(&id.as_str()))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "spec IDs with no generator and no out-of-band harness: {unexpected:?}"
+    );
+    let stale: Vec<&&str> = KNOWN_GAPS
+        .iter()
+        .filter(|id| !missing.iter().any(|m| m == *id))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "KNOWN_GAPS lists covered IDs; remove them: {stale:?}"
+    );
+}
+
+/// Step 4: every out-of-band entry points at a real file that still
+/// carries its marker, is a real spec ID, and does not double-book an ID
+/// that a generator already covers.
+#[test]
+fn out_of_band_evidence_exists() {
+    let spec_ids = extract_spec_ids_from_campaign_doc();
+    let generator_ids: BTreeSet<&str> = ScenarioType::all().iter().map(|v| v.spec_id()).collect();
+    for &(id, rel, marker) in OUT_OF_BAND {
+        assert!(spec_ids.contains(id), "{id} is not a spec ID");
+        assert!(
+            !generator_ids.contains(id),
+            "{id} is covered by a generator; drop it from OUT_OF_BAND"
+        );
+        let path = workspace_root().join(rel);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{id}: evidence {} unreadable: {e}", path.display()));
+        assert!(text.contains(marker), "{id}: {rel} lacks marker {marker:?}");
+    }
 }
 
 // ---- helpers ---------------------------------------------------------------
