@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   tables, which already summed to the 15,000,000 total.
 
 ### Security
+- `serde_json` 1.0.154 → 1.0.157 (RUSTSEC-2026-0649 and two other serde_json
+  advisories). RUSTSEC-2026-0620 (curve25519-dalek AVX-512 backend) is
+  ignored in `deny.toml` with a rationale: unreachable on the stable
+  toolchain this workspace builds with. The real fix, ed25519-dalek 3, is
+  pending a rand 0.8 → 0.9+ migration.
 - P1 (joint limits) now rejects a command that names the same joint more
   than once. Previously each copy was range-checked on its own, so an
   ambiguous command could be approved.
