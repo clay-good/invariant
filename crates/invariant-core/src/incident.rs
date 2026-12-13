@@ -178,57 +178,6 @@ pub struct WebhookAlertSink {
     timeout: std::time::Duration,
 }
 
-/// Components of a parsed `http://host[:port][/path]` URL used by the
-/// webhook sink. Internal; only `parse_http_url` constructs it.
-#[derive(Debug)]
-struct WebhookUrl {
-    host: String,
-    port: u16,
-    path: String,
-}
-
-/// Parse a bare `http://` URL into (host, port, path) without pulling in
-/// the `url` crate. Reject `https://` and any other scheme up front.
-fn parse_http_url(url: &str) -> Result<WebhookUrl, AlertError> {
-    let rest = url.strip_prefix("http://").ok_or_else(|| {
-        if url.starts_with("https://") {
-            AlertError::Unavailable {
-                reason: format!(
-                    "webhook: https:// is not supported (no TLS stack in invariant-core); \
-                     terminate TLS at a sidecar — target: {url}"
-                ),
-            }
-        } else {
-            AlertError::Unavailable {
-                reason: format!("webhook: only http:// URLs are supported — target: {url}"),
-            }
-        }
-    })?;
-    let (authority, path) = match rest.find('/') {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, "/"),
-    };
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) => {
-            let parsed: u16 = p.parse().map_err(|e| AlertError::Unavailable {
-                reason: format!("webhook: invalid port {p:?} in {url}: {e}"),
-            })?;
-            (h, parsed)
-        }
-        None => (authority, 80u16),
-    };
-    if host.is_empty() {
-        return Err(AlertError::Unavailable {
-            reason: format!("webhook: empty host in {url}"),
-        });
-    }
-    Ok(WebhookUrl {
-        host: host.to_string(),
-        port,
-        path: path.to_string(),
-    })
-}
-
 impl WebhookAlertSink {
     /// Create a webhook sink targeting the given URL. Use the 5-second
     /// default I/O timeout.
@@ -272,85 +221,22 @@ impl WebhookAlertSink {
 
 impl AlertSink for WebhookAlertSink {
     fn send_alert(&self, message: &str) -> Result<(), AlertError> {
-        use std::io::{Read, Write};
-        use std::net::{TcpStream, ToSocketAddrs};
+        use crate::http::{post_json, HttpError};
 
-        let parsed = parse_http_url(&self.url)?;
         let body = format!(r#"{{"message":"{}"}}"#, Self::json_escape(message));
-        let host_header = if parsed.port == 80 {
-            parsed.host.clone()
-        } else {
-            format!("{}:{}", parsed.host, parsed.port)
-        };
-        let request = format!(
-            "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n\
-             Content-Length: {}\r\nUser-Agent: invariant-webhook/1.0\r\n\
-             Connection: close\r\n\r\n{}",
-            parsed.path,
-            host_header,
-            body.len(),
-            body,
-        );
-
-        let addr = (parsed.host.as_str(), parsed.port)
-            .to_socket_addrs()
-            .map_err(|e| AlertError::DeliveryFailed {
-                reason: format!(
-                    "webhook: resolve {}:{} failed: {e}",
-                    parsed.host, parsed.port
-                ),
-            })?
-            .next()
-            .ok_or_else(|| AlertError::DeliveryFailed {
-                reason: format!(
-                    "webhook: resolve {}:{} returned no addresses",
-                    parsed.host, parsed.port
-                ),
-            })?;
-        let mut stream = TcpStream::connect_timeout(&addr, self.timeout).map_err(|e| {
-            AlertError::DeliveryFailed {
-                reason: format!("webhook: connect {addr} failed: {e}"),
-            }
+        let resp = post_json(&self.url, &body, self.timeout, "webhook").map_err(|e| match e {
+            HttpError::Unsupported(reason) => AlertError::Unavailable { reason },
+            HttpError::Delivery(reason) => AlertError::DeliveryFailed { reason },
         })?;
-        stream
-            .set_write_timeout(Some(self.timeout))
-            .and_then(|_| stream.set_read_timeout(Some(self.timeout)))
-            .map_err(|e| AlertError::DeliveryFailed {
-                reason: format!("webhook: set timeout failed: {e}"),
-            })?;
-        stream
-            .write_all(request.as_bytes())
-            .map_err(|e| AlertError::DeliveryFailed {
-                reason: format!("webhook: write failed: {e}"),
-            })?;
-
-        // Read the status line; we only need the first line to classify
-        // the response. Cap the read at 4 KiB so a misbehaving server
-        // cannot stall us.
-        let mut buf = [0u8; 4096];
-        let n = stream
-            .read(&mut buf)
-            .map_err(|e| AlertError::DeliveryFailed {
-                reason: format!("webhook: read failed: {e}"),
-            })?;
-        let head = std::str::from_utf8(&buf[..n]).unwrap_or("");
-        let status_line = head.lines().next().unwrap_or("");
-        // Expect "HTTP/1.x <code> <reason>"
-        let code = status_line
-            .split_whitespace()
-            .nth(1)
-            .and_then(|c| c.parse::<u16>().ok());
-        match code {
-            Some(c) if (200..300).contains(&c) => Ok(()),
-            Some(c) => Err(AlertError::DeliveryFailed {
-                reason: format!("webhook: HTTP {c} from {}: {status_line}", self.url),
-            }),
-            None => Err(AlertError::DeliveryFailed {
+        if (200..300).contains(&resp.status) {
+            Ok(())
+        } else {
+            Err(AlertError::DeliveryFailed {
                 reason: format!(
-                    "webhook: malformed response from {} (first line: {status_line:?})",
-                    self.url
+                    "webhook: HTTP {} from {}: {}",
+                    resp.status, self.url, resp.status_line
                 ),
-            }),
+            })
         }
     }
 

@@ -18,6 +18,8 @@ pub mod audit;
 pub mod authority;
 /// Differential validation comparison logic (generic over a `VerdictView` trait).
 pub mod differential;
+/// Minimal `std::net` HTTP/1.1 POST shared by the webhook sinks.
+mod http;
 /// Incident response automation (Section 10.6).
 pub mod incident;
 /// Intent-to-operations pipeline (Section 15).

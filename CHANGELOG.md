@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Webhook witness (spec-v11 4.2, webhook half). `WebhookWitness` POSTs
+  each audit entry as `{sequence, hash, signature}` and a log's Merkle
+  root as a `WitnessRecord`. It requires 2xx and, with a receiver key
+  configured, a valid `X-Invariant-Witness-Sig` Ed25519 countersignature
+  over the response body; otherwise it fails closed and the entry stays
+  queued. The queue is bounded at 10,000 entries (oldest dropped, counted,
+  alerted). New CLI: `invariant robotics audit witness --log FILE --url URL
+  [--receiver-key KEY] [--entries]`. Plain `http://` only, like the
+  webhook alert sink (no TLS stack in `invariant-core`). S3 replication
+  remains a stub.
 - Wire-shape red-team harness
   (`crates/invariant-fuzz/src/robotics/protocol/wire.rs`) covering campaign
   spec IDs N-03 (grammar-based fuzzing) and N-09 (type confusion) against

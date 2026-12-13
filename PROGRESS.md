@@ -2305,6 +2305,26 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     `package =` alias; new CI job `fuzz-targets` runs
     `cargo check --manifest-path fuzz/Cargo.toml --bins` on stable.
 
+  - **Webhook witness — spec-v11 4.2 webhook half (2026-12-13)** —
+    `WebhookWitness` in [crates/invariant-core/src/replication.rs](crates/invariant-core/src/replication.rs)
+    replaces the stub: per-entry `{sequence, hash, signature}` via
+    `AuditReplicator` (bounded 10,000-entry queue, oldest-drop + counter +
+    alert; `flush` delivers in order and keeps the failed entry and its
+    successors queued) and Merkle-root `publish(&WitnessRecord)`. Every
+    delivery needs 2xx; with `with_receiver_key` the
+    `X-Invariant-Witness-Sig` header (base64 Ed25519 over the raw response
+    body, `verify_strict`) is mandatory, otherwise deliveries succeed
+    unverified and are counted, logged and alerted. Transport is a new
+    shared `std::net` helper [crates/invariant-core/src/http.rs](crates/invariant-core/src/http.rs)
+    (full response: status, headers, body, 64 KiB cap), now also used by
+    the webhook alert sink (behaviour and messages unchanged; its tests
+    pass untouched). New CLI `invariant robotics audit witness` publishes
+    the RFC 6962 root (same computation as `verify-package`) and, with
+    `--entries`, every entry first; exit 0 / 1 (witness refused or
+    countersignature invalid) / 2 (bad input). 9 core + 4 CLI tests
+    against in-process fake witnesses. S3 replication stays descoped
+    (needs `aws-sdk-s3` + MinIO).
+
 ## Notes
 
 - `_from-robotics` and `_from-biosynthesis` are symlinks to the sibling source folders rather than copies. Same effect, no duplicated bytes. Sources remain untouched until Phase 9.

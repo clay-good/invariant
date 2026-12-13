@@ -63,7 +63,7 @@ following v11/v12 rows moved:
 | v12 N-14   | PARTIAL (B1 request boundary) | **DONE**              | B2 / B3 / B4 request-boundary enforcement added — see §"What changed since v11" |
 | v11 1.2    | PARTIAL (opt-in detection)   | **DONE**              | Promoted PARTIAL → DONE on 2026-05-19. `verify_chain` now enforces the A3 predecessor binding mandatorily; new `link_chain_digests` helper auto-computes parent digests for multi-hop chain builders; six multi-hop test sites migrated. Workspace: 3 256 tests passing, 0 failures. |
 | v11 4.1    | OPEN                         | **DESCOPED → v13**     | OS keyring / TPM / YubiHSM backends still return `KeyStoreError::Unavailable`. Formally descoped 2026-05-19 per v12 §5 rationale: hardware-attached tests require physical devices; shipping production backends without the harness puts un-exercised code into the trust boundary. Structural fail-fast covered by v12 N-13. |
-| v11 4.2    | OPEN                         | **DESCOPED → v13**     | S3 + webhook witness still return `ReplicationError::Unavailable`. Formally descoped 2026-05-19: needs `aws-sdk-s3` + `reqwest` + MinIO/`httpmock` integration harness + resume-from-sidecar contract. Alert-sink half shipped under v11 4.3. |
+| v11 4.2    | OPEN                         | **PARTIAL** (webhook witness DONE 2026-12-13; S3 still DESCOPED → v13)     | Webhook witness shipped 2026-12-13 (`WebhookWitness` + `invariant robotics audit witness`). S3 still returns `ReplicationError::Unavailable`. Formally descoped 2026-05-19: needs `aws-sdk-s3` + `reqwest` + MinIO/`httpmock` integration harness + resume-from-sidecar contract. Alert-sink half shipped under v11 4.3. |
 
 ## What changed since v11
 
@@ -131,7 +131,7 @@ or carried forward unchanged from v11. They do not block v12 closure:
    `tpm`, `yubihsm` features need real hardware (or `swtpm`) to be
    integration-testable. Structural fail-fast already locked by v12
    N-13.
-2. **v11 4.2 S3 + webhook witness** — DESCOPED → v13. `aws-sdk-s3` +
+2. **v11 4.2 S3 + webhook witness** — webhook witness DONE 2026-12-13; S3 still DESCOPED → v13. `aws-sdk-s3` +
    `reqwest` integration-tested against MinIO + `httpmock`.
 3. **v11 5.7 / 5.8** — physics property tests, end-to-end proof-loop
    smoke (the smoke harness exists; expanding to property-based
