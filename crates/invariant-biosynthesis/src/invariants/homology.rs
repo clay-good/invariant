@@ -4,8 +4,9 @@
 //!
 //! - [`KmerHomologyEngine`] (default) — Jaccard similarity on protein k-mer
 //!   sets. Interim engine; uncalibrated against a curated reference set.
-//! - `HmmerHomologyEngine` (feature-gated `hmmer`) — HMMER profile-HMM
-//!   scanning with calibrated bit-score thresholds.
+//! - `HmmerHomologyEngine` (feature-gated `hmmer`) — HMMER `phmmer`
+//!   protein search with bit-score thresholds; fails closed when `phmmer`
+//!   cannot run.
 //!
 //! ## Acceptance gate
 //!
@@ -147,54 +148,14 @@ impl HomologyEngine for KmerHomologyEngine {
 }
 
 // ---------------------------------------------------------------------------
-// HMMER engine (feature-gated stub)
+// HMMER engine (feature `hmmer`)
 // ---------------------------------------------------------------------------
 
-/// HMMER profile-HMM homology engine (feature-gated).
-///
-/// Wraps the HMMER3 `hmmscan` pipeline for calibrated bit-score matching
-/// against curated profile-HMMs. Requires the `hmmer` feature flag and a
-/// safe FFI wrapper (not yet implemented).
-///
-/// ## Acceptance gate
-///
-/// When this engine is available, D1–D6 should be evaluated against the
-/// curated HHS Select Agent reference set with:
-/// - FN ≤ 1e-4
-/// - FP ≤ 1e-3
-/// - Published Clopper–Pearson confidence intervals
 #[cfg(feature = "hmmer")]
-#[derive(Debug, Clone)]
-pub struct HmmerHomologyEngine {
-    /// Minimum bit-score for a domain hit to be considered significant.
-    pub min_bit_score: f64,
-    /// Maximum E-value threshold.
-    pub max_evalue: f64,
-}
+mod hmmer;
 
 #[cfg(feature = "hmmer")]
-impl Default for HmmerHomologyEngine {
-    fn default() -> Self {
-        Self {
-            min_bit_score: 50.0,
-            max_evalue: 1e-10,
-        }
-    }
-}
-
-#[cfg(feature = "hmmer")]
-impl HomologyEngine for HmmerHomologyEngine {
-    fn scan(&self, _query_frames: &[&str], _reference_frames: &[&str]) -> Vec<HomologyMatch> {
-        // Stub: HMMER FFI integration is deferred until a safe wrapper crate
-        // is available. The `#![forbid(unsafe_code)]` policy requires all FFI
-        // to go through a vetted, safe-only binding.
-        Vec::new()
-    }
-
-    fn method_label(&self) -> &'static str {
-        "hmmer"
-    }
-}
+pub use hmmer::{HmmerHomologyEngine, HMMER_UNAVAILABLE};
 
 // ---------------------------------------------------------------------------
 // Calibration utilities

@@ -570,8 +570,10 @@ impl ValidatorConfig {
         // heuristic defaults, not derived from evaluation against a curated
         // reference set. Surface this as a passed-but-informational check so
         // operators know the acceptance gate (FN ≤ 1e-4, FP ≤ 1e-3 with
-        // Clopper–Pearson bounds) has not yet been met.
-        #[cfg(not(feature = "hmmer"))]
+        // Clopper–Pearson bounds) has not yet been met. The rescreen uses the
+        // k-mer engine in every build: the `hmmer` feature only makes
+        // `HmmerHomologyEngine` available to callers, so it must not claim
+        // otherwise here.
         {
             let k = self
                 .profile
@@ -589,15 +591,6 @@ impl ValidatorConfig {
                     "protein-space rescreen uses uncalibrated k-mer engine (k={k}, threshold={t:.2}); \
                      acceptance gate (FN ≤ 1e-4, FP ≤ 1e-3) not yet validated"
                 ),
-            ));
-        }
-        #[cfg(feature = "hmmer")]
-        {
-            checks.push(CheckResult::new(
-                "homology_engine_status",
-                "invariant.dna",
-                true,
-                "protein-space rescreen uses HMMER profile-HMM engine".to_string(),
             ));
         }
 

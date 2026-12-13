@@ -2414,6 +2414,22 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     "TPM (swtpm)" is new. The monitors test that needed an unavailable
     store now uses a local test double.
 
+  - **HMMER homology engine (2026-12-13)** — `HmmerHomologyEngine` in
+    [crates/invariant-biosynthesis/src/invariants/homology/hmmer.rs](crates/invariant-biosynthesis/src/invariants/homology/hmmer.rs)
+    replaces a stub that returned no matches (fail-open). It runs `phmmer
+    --tblout` in a private 0700 scratch directory: reference frames go on
+    stdin, query frames go in a target FASTA, and it keeps the best score
+    per frame. When phmmer is missing, exits non-zero or writes
+    unparseable output, `scan` returns an `hmmer-unavailable` match (fail
+    closed). Also fixed: under `--features hmmer` the
+    `homology_engine_status` check claimed the HMMER engine was in use;
+    the D1–D6 rescreen always uses k-mer. Tests cover tblout parsing,
+    FASTA naming, the fail-closed sentinel, an empty search, and (with
+    `HMMER_AVAILABLE=1`) a mutated benign homolog found while unrelated
+    frames are not. CI job "HMMER engine (phmmer)". HMMER is not packaged
+    for arm64 Debian, so the phmmer test is verified in CI. Wiring HMMER
+    into the rescreen waits on the curated-reference acceptance gate.
+
 ## Notes
 
 - `_from-robotics` and `_from-biosynthesis` are symlinks to the sibling source folders rather than copies. Same effect, no duplicated bytes. Sources remain untouched until Phase 9.

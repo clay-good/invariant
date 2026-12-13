@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- HMMER homology engine. With the `hmmer` feature on
+  `invariant-biosynthesis`, `HmmerHomologyEngine` runs HMMER's `phmmer`
+  as a subprocess (no FFI) and reports query frames whose full-sequence
+  bit score and E-value pass its thresholds. `try_scan` returns errors.
+  `scan` fails closed with an `hmmer-unavailable` match when `phmmer`
+  cannot run. A new CI job tests it against real `phmmer` with benign
+  proteins. The D1–D6 rescreen still uses the k-mer engine, and the
+  curated-reference acceptance gate is still open.
 - TPM 2.0 key store (spec-v11 4.1, `tpm` half). TPM 2.0 has no Ed25519,
   so with the new `tpm` feature (`tss-esapi` 7.7, needs the native
   `tpm2-tss` library) `TpmKeyStore::seal` seals the Ed25519 seed to the
@@ -94,6 +102,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   determinism guard also forbids `SysRng` and `rand::rng()`.
 
 ### Fixed
+- With the `hmmer` feature, `HmmerHomologyEngine::scan` was a stub that
+  returned no matches, so a screen using it would have passed every
+  sequence. The validator's `homology_engine_status` check also claimed
+  "uses HMMER profile-HMM engine" although the rescreen always uses the
+  k-mer engine. It now reports the k-mer engine in every build.
 - The cargo-deny CI job (which checks all features) failed after the
   YubiHSM key store landed. Its two advisories, RUSTSEC-2026-0387 (opt-in
   `yubihsm`) and RUSTSEC-2026-0620 (test-only `yubihsm-mockhsm`), are now
