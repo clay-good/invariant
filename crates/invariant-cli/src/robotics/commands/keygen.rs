@@ -51,8 +51,9 @@ pub struct KeygenArgs {
     #[arg(long, default_value_t = false)]
     pub force: bool,
     /// Key-store backend. One of `file|os-keyring|tpm|yubihsm`. Defaults to `file`.
-    /// `os-keyring` needs a build with `--features os-keyring`; `tpm` and
-    /// `yubihsm` are stubs. Unavailable backends exit 2 with a typed
+    /// `os-keyring` and `tpm` need a build with that feature; `tpm` writes a
+    /// TPM-sealed key file to `--output`. `yubihsm` keys are generated on the
+    /// device. Unavailable backends exit 2 with a typed
     /// "unavailable" message before any I/O is attempted (v12-N-13).
     #[arg(long, value_name = "KIND", default_value = "file")]
     pub store: String,
@@ -79,9 +80,10 @@ pub fn run(args: &KeygenArgs) -> i32 {
             Some("OS keyring backend not built — rebuild with `--features os-keyring`")
         }
         StoreKind::OsKeyring => None,
-        StoreKind::Tpm => {
-            Some("TPM 2.0 backend not yet implemented — requires tss-esapi crate and TPM hardware")
-        }
+        StoreKind::Tpm if !cfg!(feature = "tpm") => Some(
+            "TPM 2.0 backend not built — rebuild with `--features tpm` (needs the tpm2-tss library)",
+        ),
+        StoreKind::Tpm => None,
         StoreKind::YubiHsm => Some(
             "keys generate cannot create YubiHSM keys — generate the Ed25519 key on the device \
              (yubihsm-shell) and load it with the yubihsm key store",
@@ -188,6 +190,16 @@ pub fn run(args: &KeygenArgs) -> i32 {
             eprintln!("error: {e}");
             return 2;
         }
+    } else if store == StoreKind::Tpm {
+        // The sealed file is created exclusively; --force replaces it.
+        if args.force {
+            let _ = std::fs::remove_file(&args.output);
+        }
+        if let Err(e) = invariant_core::keys::TpmKeyStore::seal(&args.kid, &sk, &args.output, None)
+        {
+            eprintln!("error: {e}");
+            return 2;
+        }
     } else if let Err(e) = crate::key_file::write_key_file_secure(&args.output, &kf) {
         eprintln!("error: {e}");
         return 2;
@@ -211,6 +223,12 @@ pub fn run(args: &KeygenArgs) -> i32 {
         }
     };
     eprintln!("Generated Ed25519 keypair: {}", args.kid);
+    if store == StoreKind::Tpm {
+        eprintln!(
+            "Secret key: sealed to the TPM in {} (TCTI from TCTI / TPM2TOOLS_TCTI)",
+            args.output.display()
+        );
+    }
     if store == StoreKind::OsKeyring {
         eprintln!(
             "Secret key: OS keyring (service {:?}, account {:?})",
@@ -419,6 +437,7 @@ mod tests {
         assert!(!output.exists());
     }
 
+    #[cfg(not(feature = "tpm"))]
     #[test]
     fn run_tpm_store_kind_returns_unavailable_without_touching_disk() {
         let dir = tmp_dir();
@@ -517,5 +536,41 @@ mod tests {
         });
         OsKeyringStore::delete(&kid).unwrap();
         check.unwrap();
+    }
+
+    /// Needs a TPM or swtpm: `TPM_AVAILABLE=1` and `TCTI` (see
+    /// `invariant_core::keys::TpmKeyStore`).
+    #[cfg(feature = "tpm")]
+    #[test]
+    fn run_tpm_seals_the_key_and_the_store_opens_it() {
+        if std::env::var("TPM_AVAILABLE").as_deref() != Ok("1") {
+            return;
+        }
+        use invariant_core::keys::open_key_store;
+        let dir = tmp_dir();
+        let output = dir.path().join("op.tpm.json");
+        let export = dir.path().join("op.pub.json");
+        let args = KeygenArgs {
+            kid: "tpm-op".to_string(),
+            output: output.clone(),
+            export_pub: Some(export.clone()),
+            force: false,
+            store: "tpm".to_string(),
+        };
+        assert_eq!(run(&args), 0);
+        let store = open_key_store("tpm", "tpm-op", Some(&output)).unwrap();
+        let pub_kf = crate::key_file::load_key_file(&export).unwrap();
+        assert!(pub_kf.secret_key.is_none());
+        assert_eq!(
+            pub_kf.public_key,
+            STANDARD.encode(store.verifying_key().unwrap().as_bytes())
+        );
+        assert_eq!(run(&args), 2, "existing sealed file without --force");
+        let forced = KeygenArgs {
+            force: true,
+            ..args
+        };
+        assert_eq!(run(&forced), 0);
+        assert!(open_key_store("tpm", "other-kid", Some(&output)).is_err());
     }
 }

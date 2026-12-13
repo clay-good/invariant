@@ -2392,6 +2392,28 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     is documented in the CHANGELOG. TPM is the remaining stub (needs
     native `tpm2-tss` + `swtpm`).
 
+  - **TPM key store — spec-v11 4.1 tpm half; v11 4.1 DONE (2026-12-13)** —
+    `TpmKeyStore` in [crates/invariant-core/src/keys/tpm.rs](crates/invariant-core/src/keys/tpm.rs)
+    behind feature `tpm` (`tss-esapi` 7.7, MSRV 1.85). TPM 2.0 has no
+    Ed25519, so this is a sealed-seed design rather than an on-chip key.
+    The seed is a keyed-hash object (fixedTPM, fixedParent, noDA,
+    userWithAuth) under the RSA-2048 owner storage primary, recreated
+    deterministically on each open. Create and unseal use a salted HMAC
+    session with decrypt+encrypt. The sealed file (`invariant-tpm-sealed-ed25519/1`)
+    is created exclusively with mode 0600, and the unsealed seed must
+    derive the recorded public key. Verified locally in a Linux container
+    (`libtss2-dev` + `swtpm`), covering:
+    - seal, open, sign and verify
+    - the file does not contain the seed
+    - no overwrite
+    - a tampered public key fails closed
+    - a corrupted private blob is refused by the TPM (integrity error 0x1df)
+    - a second swtpm cannot load the object
+
+    CLI `keys generate --store tpm` was also tested against swtpm. CI job
+    "TPM (swtpm)" is new. The monitors test that needed an unavailable
+    store now uses a local test double.
+
 ## Notes
 
 - `_from-robotics` and `_from-biosynthesis` are symlinks to the sibling source folders rather than copies. Same effect, no duplicated bytes. Sources remain untouched until Phase 9.

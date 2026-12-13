@@ -556,48 +556,9 @@ impl KeyStore for OsKeyringStore {
 // TpmKeyStore — TPM 2.0 backend (Production / Guardian mode)
 // ---------------------------------------------------------------------------
 
-/// TPM 2.0 hardware security module key store stub.
-///
-/// In production, the signing key is generated inside the TPM and never
-/// leaves the hardware. Signing operations are performed by the TPM.
-///
-/// **Status**: Stub implementation. Returns `Unavailable` for all operations.
-/// A full implementation would use the `tss-esapi` crate for TPM 2.0 access.
-#[derive(Debug)]
-pub struct TpmKeyStore {
-    kid: String,
-}
+mod tpm;
 
-impl TpmKeyStore {
-    /// Create a reference to a TPM-stored key.
-    pub fn new(kid: String) -> Self {
-        Self { kid }
-    }
-}
-
-impl KeyStore for TpmKeyStore {
-    fn kid(&self) -> &str {
-        &self.kid
-    }
-
-    fn sign(&self, _payload: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
-        Err(KeyStoreError::Unavailable {
-            reason:
-                "TPM 2.0 backend not yet implemented — requires tss-esapi crate and TPM hardware"
-                    .into(),
-        })
-    }
-
-    fn verifying_key(&self) -> Result<VerifyingKey, KeyStoreError> {
-        Err(KeyStoreError::Unavailable {
-            reason: "TPM 2.0 backend not yet implemented".into(),
-        })
-    }
-
-    fn backend_name(&self) -> &str {
-        "tpm"
-    }
-}
+pub use tpm::{SealedKeyFile, TpmKeyStore};
 
 // ---------------------------------------------------------------------------
 // YubiHsmKeyStore — YubiHSM 2 backend (Production / Guardian mode)
@@ -617,7 +578,9 @@ pub use hsm::{YubiHsmConfig, YubiHsmKeyStore, YUBIHSM_PASSWORD_ENV};
 /// - `"file"`: Load from a JSON key file at `path` (requires `path`).
 /// - `"os-keyring"`: the OS credential manager entry for `kid` (feature
 ///   `os-keyring`).
-/// - `"tpm"`: TPM 2.0 stub (not yet implemented).
+/// - `"tpm"`: an Ed25519 seed sealed to the TPM; `path` is the sealed
+///   file from [`TpmKeyStore::seal`], whose kid must equal `kid` (feature
+///   `tpm`; the TCTI comes from `TCTI` / `TPM2TOOLS_TCTI`).
 /// - `"yubihsm"`: YubiHSM 2 via `yubihsm-connector`; `path` is a
 ///   [`YubiHsmConfig`] JSON file (feature `yubihsm`).
 pub fn open_key_store(
@@ -636,7 +599,18 @@ pub fn open_key_store(
             Ok(Box::new(store))
         }
         "os-keyring" => Ok(Box::new(OsKeyringStore::open(kid)?)),
-        "tpm" => Ok(Box::new(TpmKeyStore::new(kid.to_string()))),
+        "tpm" => {
+            let p = path.ok_or_else(|| KeyStoreError::Unavailable {
+                reason: "tpm backend requires a sealed key file path".into(),
+            })?;
+            let store = TpmKeyStore::open(p, None)?;
+            if store.kid() != kid {
+                return Err(KeyStoreError::KeyNotFound {
+                    kid: format!("{kid} ({} holds {})", p.display(), store.kid()),
+                });
+            }
+            Ok(Box::new(store))
+        }
         "yubihsm" => {
             let p = path.ok_or_else(|| KeyStoreError::Unavailable {
                 reason: "yubihsm backend requires a config file path".into(),
@@ -869,14 +843,6 @@ mod tests {
     }
 
     #[test]
-    fn tpm_store_returns_unavailable() {
-        let store = TpmKeyStore::new("tpm-kid".into());
-        assert_eq!(store.backend_name(), "tpm");
-        assert!(store.sign(b"x").is_err());
-        assert!(store.verifying_key().is_err());
-    }
-
-    #[test]
     fn open_key_store_file_backend() {
         let kf = gen_key_file();
         let dir = TempDir::new().expect("tempdir");
@@ -891,8 +857,11 @@ mod tests {
 
     #[test]
     fn open_key_store_stubs() {
-        let store = open_key_store("tpm", "k", None).unwrap();
-        assert_eq!(store.backend_name(), "tpm");
+        let err = open_key_store("tpm", "k", None).unwrap_err();
+        assert!(
+            err.to_string().contains("requires a sealed key file path"),
+            "{err}"
+        );
 
         let err = open_key_store("yubihsm", "k", None).unwrap_err();
         assert!(

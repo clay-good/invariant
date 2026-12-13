@@ -22,6 +22,9 @@ path = "src/main.rs"
 # `keys generate --store os-keyring`: keep the secret in the OS credential
 # manager instead of a key file.
 os-keyring = ["invariant-core/os-keyring"]
+# `keys generate --store tpm`: seal the secret to the TPM 2.0 (needs the
+# native tpm2-tss library).
+tpm = ["invariant-core/tpm"]
 
 [dependencies]
 invariant-core.workspace = true
