@@ -40,6 +40,8 @@ pub struct KeygenArgs {
     #[arg(long)]
     pub kid: String,
     /// Output path for the key file. Validated at the OS level via PathBuf (P3-8, P3-9).
+    /// With `--store os-keyring` this file is public-key-only; the secret
+    /// goes to the OS credential manager.
     #[arg(long, value_name = "OUTPUT_FILE")]
     pub output: PathBuf,
     /// Also write a public-key-only version of the key file to this path.
@@ -49,8 +51,9 @@ pub struct KeygenArgs {
     #[arg(long, default_value_t = false)]
     pub force: bool,
     /// Key-store backend. One of `file|os-keyring|tpm|yubihsm`. Defaults to `file`.
-    /// Non-file backends are stubs today and exit 2 with a typed "unavailable" message
-    /// before any I/O is attempted (v12-N-13).
+    /// `os-keyring` needs a build with `--features os-keyring`; `tpm` and
+    /// `yubihsm` are stubs. Unavailable backends exit 2 with a typed
+    /// "unavailable" message before any I/O is attempted (v12-N-13).
     #[arg(long, value_name = "KIND", default_value = "file")]
     pub store: String,
 }
@@ -72,9 +75,10 @@ pub fn run(args: &KeygenArgs) -> i32 {
     // `invariant_core::keys` (OsKeyringStore / TpmKeyStore / YubiHsmKeyStore).
     if let Some(reason) = match store {
         StoreKind::File => None,
-        StoreKind::OsKeyring => {
-            Some("OS keyring backend not yet implemented — use file backend for development")
+        StoreKind::OsKeyring if !cfg!(feature = "os-keyring") => {
+            Some("OS keyring backend not built — rebuild with `--features os-keyring`")
         }
+        StoreKind::OsKeyring => None,
         StoreKind::Tpm => {
             Some("TPM 2.0 backend not yet implemented — requires tss-esapi crate and TPM hardware")
         }
@@ -152,8 +156,36 @@ pub fn run(args: &KeygenArgs) -> i32 {
         secret_key: Some(STANDARD.encode(sk.to_bytes())),
     };
 
-    // 4. Write the full (secret) key file with secure permissions.
-    if let Err(e) = crate::key_file::write_key_file_secure(&args.output, &kf) {
+    // 4. Persist the secret: in the OS keyring (the output file is then
+    //    public-key-only), or as a key file with secure permissions.
+    if store == StoreKind::OsKeyring {
+        use invariant_core::keys::{KeyStoreError, OsKeyringStore};
+        if !args.force {
+            match OsKeyringStore::open(&args.kid) {
+                Err(KeyStoreError::KeyNotFound { .. }) => {}
+                Ok(_) => {
+                    eprintln!(
+                        "error: OS keyring already holds key {}. Use --force to overwrite.",
+                        args.kid
+                    );
+                    return 2;
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return 2;
+                }
+            }
+        }
+        if let Err(e) = OsKeyringStore::store(&args.kid, &sk) {
+            eprintln!("error: {e}");
+            return 2;
+        }
+        let pub_kf = crate::key_file::export_public_key(&kf);
+        if let Err(e) = crate::key_file::write_key_file(&args.output, &pub_kf) {
+            eprintln!("error: {e}");
+            return 2;
+        }
+    } else if let Err(e) = crate::key_file::write_key_file_secure(&args.output, &kf) {
         eprintln!("error: {e}");
         return 2;
     }
@@ -176,6 +208,13 @@ pub fn run(args: &KeygenArgs) -> i32 {
         }
     };
     eprintln!("Generated Ed25519 keypair: {}", args.kid);
+    if store == StoreKind::OsKeyring {
+        eprintln!(
+            "Secret key: OS keyring (service {:?}, account {:?})",
+            invariant_core::keys::OS_KEYRING_SERVICE,
+            args.kid
+        );
+    }
     eprintln!("Fingerprint: {fp}");
     if let Some(pub_path) = &args.export_pub {
         eprintln!("Public key file: {}", pub_path.display());
@@ -409,6 +448,7 @@ mod tests {
         assert!(!output.exists());
     }
 
+    #[cfg(not(feature = "os-keyring"))]
     #[test]
     fn run_os_keyring_store_kind_returns_unavailable_without_touching_disk() {
         let dir = tmp_dir();
@@ -442,5 +482,37 @@ mod tests {
         // Either way it is exit 2; what we assert is that no file was opened.
         assert_eq!(code, 2);
         assert!(!output.exists());
+    }
+
+    #[cfg(feature = "os-keyring")]
+    #[test]
+    fn run_os_keyring_keeps_the_secret_out_of_the_output_file() {
+        use invariant_core::keys::{KeyStore, OsKeyringStore};
+        let dir = tmp_dir();
+        let output = dir.path().join("key.pub.json");
+        let kid = format!("invariant-cli-test-{}", std::process::id());
+        let args = KeygenArgs {
+            kid: kid.clone(),
+            output: output.clone(),
+            export_pub: None,
+            force: false,
+            store: "os-keyring".to_string(),
+        };
+        assert_eq!(run(&args), 0);
+        let check = std::panic::catch_unwind(|| {
+            let kf = crate::key_file::load_key_file(&output).unwrap();
+            assert!(
+                kf.secret_key.is_none(),
+                "secret must not be written to disk"
+            );
+            let store = OsKeyringStore::open(&kid).unwrap();
+            let vk = store.verifying_key().unwrap();
+            assert_eq!(kf.public_key, STANDARD.encode(vk.as_bytes()));
+            // A second run without --force refuses to replace the entry.
+            std::fs::remove_file(&output).unwrap();
+            assert_eq!(run(&args), 2);
+        });
+        OsKeyringStore::delete(&kid).unwrap();
+        check.unwrap();
     }
 }
