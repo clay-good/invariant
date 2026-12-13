@@ -49,6 +49,7 @@ enum RoboticsSubcommand {
     Campaign(commands::campaign::CampaignArgs),
     /// Emit the per-category 15M-episode allocation table (and optionally
     /// write one YAML shard per profile). v11-5.4.
+    #[command(alias = "generate-15m")]
     Generate15m(commands::generate_15m::Generate15mArgs),
     /// Walk a directory of profile JSON files (or the built-in set) and
     /// validate each one. With `--strict`, also enforces cross-field

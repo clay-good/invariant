@@ -2258,6 +2258,18 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     that `fuzz_validate_pipeline` covers N-05 was withdrawn, as that
     target only checks for panics).
 
+  - **generate15m ↔ spec §3 parity (2026-12-13)** — The allocation table in
+    [crates/invariant-cli/src/robotics/commands/generate_15m.rs](crates/invariant-cli/src/robotics/commands/generate_15m.rs)
+    had drifted from [docs/robotics/spec-15m-campaign.md](docs/robotics/spec-15m-campaign.md)
+    on 102 of 106 rows (names and episode counts; only A-01..A-07 and
+    B-01..B-04 matched). Regenerated from the spec rows; new
+    `entries_match_campaign_spec` parses §3 and asserts ID order, names,
+    episode counts, and that each §2.1 category subtotal agrees with its
+    rows (verified by mutating A-08 and watching it fail). The spec's own
+    §2.1 summary was inconsistent (A 3.0M vs rows 3.1M; I 1.5M vs rows
+    1.4M; grand total 15M either way) — the summary was corrected to the
+    rows. `generate-15m` added as a clap alias for `generate15m`.
+
 ## Notes
 
 - `_from-robotics` and `_from-biosynthesis` are symlinks to the sibling source folders rather than copies. Same effect, no duplicated bytes. Sources remain untouched until Phase 9.

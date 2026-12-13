@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   registered out-of-band harness. 105/106 covered; N-05 (differential
   fuzzing against a reference validator) is the one known gap.
 
+### Fixed
+- `invariant robotics generate15m` allocation table now matches the
+  campaign spec §3 exactly. 102 of 106 rows had drifted in scenario name
+  and/or episode count (whole categories C–N were relabeled). A new test
+  parses the spec and fails on any drift. The documented `generate-15m`
+  spelling is accepted as an alias.
+- Campaign spec §2.1 subtotals for Category A (3,000,000 → 3,100,000) and
+  Category I (1,500,000 → 1,400,000) now agree with the per-scenario
+  tables, which already summed to the 15,000,000 total.
+
 ### Security
 - P1 (joint limits) now rejects a command that names the same joint more
   than once. Previously each copy was range-checked on its own, so an
