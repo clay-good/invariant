@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- TPM boot-state binding. `TpmKeyStore::seal_with_pcrs` and `keys
+  generate --store tpm --tpm-pcrs 0,2,4,7` seal under a `TPM2_PolicyPCR`
+  policy over the current SHA-256 PCR values. The sealed object then has
+  userWithAuth clear, so only a policy session whose PCRs still match can
+  unseal it. Sealed files gain an optional `pcrs` field; older files are
+  unchanged and still open.
 - `--key-store` / `--key-id` on `robotics serve`, `intent`, `profile
   sign` and `assemble`, matching `validate`. `serve --trust-plane` still
   requires `file`. New `sign_pca_with` and `sign_manifest_with` sign PCAs

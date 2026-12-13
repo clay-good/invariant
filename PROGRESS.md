@@ -2432,6 +2432,14 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     and surface store failures as typed errors. Real-Keychain test: intent
     issues a PCA, profile sign + verify-signature round-trips, and
     `serve --trust-plane` is refused before binding.
+  - **TPM boot-state binding (2026-12-13)** — `seal_with_pcrs` builds the
+    policy digest in a trial session (`TPM2_PolicyPCR`, empty digest so
+    current values are used), sets it as the sealed object's authPolicy
+    and clears userWithAuth. `open` replays the policy in a salted,
+    parameter-encrypted policy session. Verified on swtpm with PCR 23:
+    - the key unseals while the PCR is unchanged
+    - removing `pcrs` from the file is refused (TPM_RC_AUTH_UNAVAILABLE)
+    - after a PCR extend, unseal fails with a policy failure
 
   - **HMMER homology engine (2026-12-13)** — `HmmerHomologyEngine` in
     [crates/invariant-biosynthesis/src/invariants/homology/hmmer.rs](crates/invariant-biosynthesis/src/invariants/homology/hmmer.rs)

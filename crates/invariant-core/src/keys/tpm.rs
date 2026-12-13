@@ -7,6 +7,12 @@
 //! useless. Create and unseal run in a salted HMAC session with parameter
 //! encryption, so the seed never crosses the TPM bus in the clear.
 //!
+//! [`TpmKeyStore::seal_with_pcrs`] also binds the seed to boot state: the
+//! object can only be unsealed through a policy session in which the
+//! selected SHA-256 PCRs hold the values they held at seal time
+//! (`TPM2_PolicyPCR`). After a firmware, bootloader or Secure Boot change
+//! the key will not unseal; re-seal it from a backup.
+//!
 //! Testing without hardware (needs `libtss2-dev`, `swtpm`):
 //!
 //! ```sh
@@ -43,6 +49,41 @@ pub struct SealedKeyFile {
     pub tpm_public: String,
     /// Base64 `TPM2B_PRIVATE` of the sealed object (encrypted by the TPM).
     pub tpm_private: String,
+    /// SHA-256 PCR indices the object is bound to (empty: no PCR policy).
+    /// The policy digest itself is inside `tpm_public`, so editing this list
+    /// cannot loosen it; it only tells `open` which PCRs to replay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pcrs: Vec<u8>,
+}
+
+/// Highest PCR index (PC Client TPMs have PCRs 0–23).
+pub const MAX_PCR: u8 = 23;
+
+/// Sort, dedupe and range-check a PCR list.
+fn normalize_pcrs(pcrs: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
+    let mut out = pcrs.to_vec();
+    out.sort_unstable();
+    out.dedup();
+    if let Some(bad) = out.iter().find(|&&p| p > MAX_PCR) {
+        return Err(unavailable(format!(
+            "tpm: PCR {bad} is out of range (0..={MAX_PCR})"
+        )));
+    }
+    Ok(out)
+}
+
+/// Parse a comma-separated PCR list such as `0,2,4,7`.
+pub fn parse_pcr_list(text: &str) -> Result<Vec<u8>, KeyStoreError> {
+    let pcrs = text
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse::<u8>()
+                .map_err(|_| unavailable(format!("tpm: `{s}` is not a PCR index")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    normalize_pcrs(&pcrs)
 }
 
 /// Ed25519 key store whose seed is sealed to a TPM 2.0.
@@ -82,13 +123,28 @@ impl TpmKeyStore {
         path: &Path,
         tcti: Option<&str>,
     ) -> Result<(), KeyStoreError> {
-        let (tpm_public, tpm_private) = imp::seal(key.as_bytes(), tcti)?;
+        Self::seal_with_pcrs(kid, key, path, tcti, &[])
+    }
+
+    /// [`seal`](Self::seal), and bind the object to the current values of
+    /// the SHA-256 `pcrs` (e.g. `[0, 2, 4, 7]`: firmware, option ROMs,
+    /// bootloader, Secure Boot state). An empty list is plain `seal`.
+    pub fn seal_with_pcrs(
+        kid: &str,
+        key: &SigningKey,
+        path: &Path,
+        tcti: Option<&str>,
+        pcrs: &[u8],
+    ) -> Result<(), KeyStoreError> {
+        let pcrs = normalize_pcrs(pcrs)?;
+        let (tpm_public, tpm_private) = imp::seal(key.as_bytes(), tcti, &pcrs)?;
         let file = SealedKeyFile {
             format: SEALED_FORMAT.to_string(),
             kid: kid.to_string(),
             public_key: STANDARD.encode(key.verifying_key().as_bytes()),
             tpm_public: STANDARD.encode(tpm_public),
             tpm_private: STANDARD.encode(tpm_private),
+            pcrs,
         };
         let json = serde_json::to_string_pretty(&file)
             .map_err(|e| unavailable(format!("tpm: encode sealed file: {e}")))?;
@@ -122,6 +178,7 @@ impl TpmKeyStore {
             &decode("tpm_public", &file.tpm_public)?,
             &decode("tpm_private", &file.tpm_private)?,
             tcti,
+            &normalize_pcrs(&file.pcrs)?,
         )?;
         let seed: [u8; 32] = seed.as_slice().try_into().map_err(|_| {
             unavailable(format!(
@@ -187,10 +244,12 @@ mod imp {
             algorithm::{HashingAlgorithm, PublicAlgorithm},
             key_bits::RsaKeyBits,
             resource_handles::Hierarchy,
+            session_handles::{AuthSession, PolicySession},
         },
         structures::{
-            KeyedHashScheme, Private, Public, PublicBuilder, PublicKeyedHashParameters,
-            RsaExponent, SensitiveData, SymmetricDefinition, SymmetricDefinitionObject,
+            Digest, KeyedHashScheme, PcrSelectionList, PcrSelectionListBuilder, PcrSlot, Private,
+            Public, PublicBuilder, PublicKeyedHashParameters, RsaExponent, SensitiveData,
+            SymmetricDefinition, SymmetricDefinitionObject,
         },
         tcti_ldr::TctiNameConf,
         traits::{Marshall, UnMarshall},
@@ -271,15 +330,91 @@ mod imp {
         let _ = ctx.flush_context(primary.into());
     }
 
-    fn sealed_template() -> Result<Public, KeyStoreError> {
+    fn pcr_selection(pcrs: &[u8]) -> Result<PcrSelectionList, KeyStoreError> {
+        let slots = pcrs
+            .iter()
+            .map(|&p| {
+                PcrSlot::try_from(1u32 << p)
+                    .map_err(|_| unavailable(format!("tpm: PCR {p} not supported")))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        PcrSelectionListBuilder::new()
+            .with_selection(HashingAlgorithm::Sha256, &slots)
+            .build()
+            .map_err(err("PCR selection"))
+    }
+
+    /// A policy (or trial) session, salted by `primary`, after
+    /// `TPM2_PolicyPCR` over `pcrs` with an empty digest, so the TPM uses
+    /// the PCRs' current values. Flushed on error.
+    fn pcr_policy_session(
+        ctx: &mut Context,
+        primary: KeyHandle,
+        pcrs: &[u8],
+        trial: bool,
+    ) -> Result<AuthSession, KeyStoreError> {
+        let session = ctx
+            .start_auth_session(
+                Some(primary),
+                None,
+                None,
+                if trial {
+                    SessionType::Trial
+                } else {
+                    SessionType::Policy
+                },
+                SymmetricDefinition::AES_128_CFB,
+                HashingAlgorithm::Sha256,
+            )
+            .map_err(err("start policy session"))?
+            .ok_or_else(|| unavailable("tpm: no policy session returned"))?;
+        let run = |ctx: &mut Context| -> Result<(), KeyStoreError> {
+            let (attrs, mask) = SessionAttributesBuilder::new()
+                .with_decrypt(true)
+                .with_encrypt(true)
+                .build();
+            ctx.tr_sess_set_attributes(session, attrs, mask)
+                .map_err(err("policy session attributes"))?;
+            let policy = PolicySession::try_from(session).map_err(err("policy session"))?;
+            ctx.policy_pcr(policy, Digest::default(), pcr_selection(pcrs)?)
+                .map_err(err("PolicyPCR"))
+        };
+        if let Err(e) = run(ctx) {
+            let _ = ctx.flush_context(SessionHandle::from(session).into());
+            return Err(e);
+        }
+        Ok(session)
+    }
+
+    /// The policy digest for `pcrs` at their current values.
+    fn pcr_policy_digest(
+        ctx: &mut Context,
+        primary: KeyHandle,
+        pcrs: &[u8],
+    ) -> Result<Digest, KeyStoreError> {
+        let trial = pcr_policy_session(ctx, primary, pcrs, true)?;
+        let digest = PolicySession::try_from(trial)
+            .map_err(err("trial session"))
+            .and_then(|p| ctx.policy_get_digest(p).map_err(err("policy digest")));
+        let _ = ctx.flush_context(SessionHandle::from(trial).into());
+        digest
+    }
+
+    /// Sealed-object template. With a policy, only a policy session can
+    /// unseal it (userWithAuth clear); without, the empty auth value can.
+    fn sealed_template(policy: Option<Digest>) -> Result<Public, KeyStoreError> {
         let attributes = ObjectAttributesBuilder::new()
             .with_fixed_tpm(true)
             .with_fixed_parent(true)
             .with_no_da(true)
-            .with_user_with_auth(true)
+            .with_user_with_auth(policy.is_none())
             .build()
             .map_err(err("sealed object attributes"))?;
-        PublicBuilder::new()
+        let builder = match policy {
+            Some(digest) => PublicBuilder::new().with_auth_policy(digest),
+            None => PublicBuilder::new(),
+        };
+        builder
             .with_public_algorithm(PublicAlgorithm::KeyedHash)
             .with_name_hashing_algorithm(HashingAlgorithm::Sha256)
             .with_object_attributes(attributes)
@@ -292,13 +427,27 @@ mod imp {
     pub(super) fn seal(
         seed: &[u8],
         tcti: Option<&str>,
+        pcrs: &[u8],
     ) -> Result<(Vec<u8>, Vec<u8>), KeyStoreError> {
         let mut ctx = context(tcti)?;
         let primary = primary_and_session(&mut ctx)?;
-        let data = SensitiveData::try_from(seed.to_vec()).map_err(err("seed"))?;
-        let created = ctx
-            .create(primary, sealed_template()?, None, Some(data), None, None)
-            .map_err(err("seal"));
+        let created = (|| {
+            let policy = if pcrs.is_empty() {
+                None
+            } else {
+                Some(pcr_policy_digest(&mut ctx, primary, pcrs)?)
+            };
+            let data = SensitiveData::try_from(seed.to_vec()).map_err(err("seed"))?;
+            ctx.create(
+                primary,
+                sealed_template(policy)?,
+                None,
+                Some(data),
+                None,
+                None,
+            )
+            .map_err(err("seal"))
+        })();
         release(&mut ctx, primary);
         let created = created?;
         let public = created
@@ -312,6 +461,7 @@ mod imp {
         public: &[u8],
         private: &[u8],
         tcti: Option<&str>,
+        pcrs: &[u8],
     ) -> Result<Vec<u8>, KeyStoreError> {
         let public = Public::unmarshall(public).map_err(err("sealed public part"))?;
         let private = Private::try_from(private.to_vec()).map_err(err("sealed private part"))?;
@@ -321,12 +471,60 @@ mod imp {
             .load(primary, private, public)
             .map_err(err("load sealed object (sealed to a different TPM?)"))
             .and_then(|object| {
-                let out = ctx.unseal(object.into()).map_err(err("unseal"));
+                let out = if pcrs.is_empty() {
+                    ctx.unseal(object.into()).map_err(err("unseal"))
+                } else {
+                    unseal_with_pcr_policy(&mut ctx, primary, object, pcrs)
+                };
                 let _ = ctx.flush_context(object.into());
                 out
             });
         release(&mut ctx, primary);
         Ok(result?.value().to_vec())
+    }
+
+    /// Unseal through a PCR policy session; a PCR that changed since seal
+    /// time fails `TPM2_Unseal` with a policy error.
+    fn unseal_with_pcr_policy(
+        ctx: &mut Context,
+        primary: KeyHandle,
+        object: KeyHandle,
+        pcrs: &[u8],
+    ) -> Result<SensitiveData, KeyStoreError> {
+        let hmac = ctx.sessions();
+        let policy = pcr_policy_session(ctx, primary, pcrs, false)?;
+        ctx.set_sessions((Some(policy), None, None));
+        let out = ctx.unseal(object.into()).map_err(|e| {
+            unavailable(format!(
+                "tpm: unseal: {e} (PCR policy over {pcrs:?} not satisfied: boot state changed?)"
+            ))
+        });
+        ctx.set_sessions(hmac);
+        let _ = ctx.flush_context(SessionHandle::from(policy).into());
+        out
+    }
+
+    /// Test helper: extend SHA-256 `pcr` with `data`'s digest.
+    #[cfg(test)]
+    pub(super) fn extend_pcr(
+        pcr: u8,
+        data: &[u8],
+        tcti: Option<&str>,
+    ) -> Result<(), KeyStoreError> {
+        use tss_esapi::{handles::PcrHandle, structures::DigestValues};
+        let mut ctx = context(tcti)?;
+        let mut values = DigestValues::new();
+        let digest = {
+            use sha2::Digest as _;
+            sha2::Sha256::digest(data).to_vec()
+        };
+        values.set(
+            HashingAlgorithm::Sha256,
+            Digest::try_from(digest).map_err(err("digest"))?,
+        );
+        let handle = PcrHandle::try_from(u32::from(pcr)).map_err(err("PCR handle"))?;
+        ctx.execute_with_nullauth_session(|c| c.pcr_extend(handle, values))
+            .map_err(err("PCR extend"))
     }
 }
 
@@ -340,6 +538,7 @@ mod imp {
     pub(super) fn seal(
         _seed: &[u8],
         _tcti: Option<&str>,
+        _pcrs: &[u8],
     ) -> Result<(Vec<u8>, Vec<u8>), KeyStoreError> {
         Err(unavailable(NOT_BUILT))
     }
@@ -348,6 +547,7 @@ mod imp {
         _public: &[u8],
         _private: &[u8],
         _tcti: Option<&str>,
+        _pcrs: &[u8],
     ) -> Result<Vec<u8>, KeyStoreError> {
         Err(unavailable(NOT_BUILT))
     }
@@ -374,6 +574,7 @@ mod tests {
             public_key: STANDARD.encode([0u8; 32]),
             tpm_public: STANDARD.encode(b"x"),
             tpm_private: STANDARD.encode(b"y"),
+            pcrs: vec![],
         };
         for (bad, needle) in [
             (
@@ -402,6 +603,26 @@ mod tests {
             let err = TpmKeyStore::open(&path, Some("device:/nonexistent")).unwrap_err();
             assert!(err.to_string().contains(needle), "{needle}: {err}");
         }
+    }
+
+    #[test]
+    fn pcr_lists_parse_sort_and_range_check() {
+        assert_eq!(parse_pcr_list("7, 0,4,7,2").unwrap(), vec![0, 2, 4, 7]);
+        assert_eq!(parse_pcr_list("").unwrap(), Vec::<u8>::new());
+        assert!(parse_pcr_list("24")
+            .unwrap_err()
+            .to_string()
+            .contains("out of range"));
+        assert!(parse_pcr_list("x")
+            .unwrap_err()
+            .to_string()
+            .contains("not a PCR"));
+        // Files from before PCR binding (no `pcrs` field) still parse.
+        let old = r#"{"format":"invariant-tpm-sealed-ed25519/1","kid":"k","public_key":"","tpm_public":"","tpm_private":""}"#;
+        assert!(serde_json::from_str::<SealedKeyFile>(old)
+            .unwrap()
+            .pcrs
+            .is_empty());
     }
 
     #[cfg(not(feature = "tpm"))]
@@ -473,5 +694,39 @@ mod tests {
         file.tpm_private = STANDARD.encode(private);
         std::fs::write(&tampered, serde_json::to_string(&file).unwrap()).unwrap();
         assert!(TpmKeyStore::open(&tampered, None).is_err());
+    }
+
+    /// Needs a TPM or swtpm (`TPM_AVAILABLE=1`, `TCTI`). Uses PCR 23, which
+    /// is application-defined and resettable, so no boot measurement is
+    /// disturbed.
+    #[cfg(feature = "tpm")]
+    #[test]
+    fn tpm_pcr_bound_key_stops_unsealing_after_the_pcr_changes() {
+        if std::env::var("TPM_AVAILABLE").as_deref() != Ok("1") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("op.tpm.json");
+        let sk = key();
+        TpmKeyStore::seal_with_pcrs("op", &sk, &path, None, &[23, 23]).unwrap();
+        let file: SealedKeyFile =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(file.pcrs, vec![23]);
+
+        let store = TpmKeyStore::open(&path, None).unwrap();
+        assert_eq!(store.verifying_key().unwrap(), sk.verifying_key());
+
+        // Dropping the PCR list from the file cannot bypass the policy: the
+        // object no longer accepts plain auth.
+        let stripped = dir.path().join("stripped.json");
+        let mut no_pcrs = file.clone();
+        no_pcrs.pcrs.clear();
+        std::fs::write(&stripped, serde_json::to_string(&no_pcrs).unwrap()).unwrap();
+        assert!(TpmKeyStore::open(&stripped, None).is_err());
+
+        // "Boot state" changes: the key no longer unseals.
+        imp::extend_pcr(23, b"tampered boot", None).unwrap();
+        let err = TpmKeyStore::open(&path, None).unwrap_err();
+        assert!(err.to_string().contains("PCR policy"), "{err}");
     }
 }

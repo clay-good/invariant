@@ -57,6 +57,12 @@ pub struct KeygenArgs {
     /// "unavailable" message before any I/O is attempted (v12-N-13).
     #[arg(long, value_name = "KIND", default_value = "file")]
     pub store: String,
+    /// With `--store tpm`: bind the sealed key to the current values of
+    /// these SHA-256 PCRs, e.g. `0,2,4,7` (firmware, option ROMs,
+    /// bootloader, Secure Boot). The key stops unsealing when boot state
+    /// changes; keep a backup to re-seal from.
+    #[arg(long, value_name = "PCRS")]
+    pub tpm_pcrs: Option<String>,
 }
 
 pub fn run(args: &KeygenArgs) -> i32 {
@@ -92,6 +98,22 @@ pub fn run(args: &KeygenArgs) -> i32 {
         eprintln!("error: key store unavailable: {reason}");
         return 2;
     }
+
+    // PCR binding only applies to the TPM store; parse it before any I/O.
+    let tpm_pcrs = match (&args.tpm_pcrs, &store) {
+        (None, _) => Vec::new(),
+        (Some(_), s) if *s != StoreKind::Tpm => {
+            eprintln!("error: --tpm-pcrs needs --store tpm");
+            return 2;
+        }
+        (Some(list), _) => match invariant_core::keys::parse_pcr_list(list) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 2;
+            }
+        },
+    };
 
     // 1. Validate KID.
     if let Err(e) = crate::key_file::validate_kid(&args.kid) {
@@ -195,8 +217,13 @@ pub fn run(args: &KeygenArgs) -> i32 {
         if args.force {
             let _ = std::fs::remove_file(&args.output);
         }
-        if let Err(e) = invariant_core::keys::TpmKeyStore::seal(&args.kid, &sk, &args.output, None)
-        {
+        if let Err(e) = invariant_core::keys::TpmKeyStore::seal_with_pcrs(
+            &args.kid,
+            &sk,
+            &args.output,
+            None,
+            &tpm_pcrs,
+        ) {
             eprintln!("error: {e}");
             return 2;
         }
@@ -263,6 +290,7 @@ mod tests {
             export_pub: None,
             force: false,
             store: "file".to_string(),
+            tpm_pcrs: None,
         };
         let code = run(&args);
         assert_eq!(code, 0);
@@ -280,6 +308,7 @@ mod tests {
             export_pub: Some(pub_output.clone()),
             force: false,
             store: "file".to_string(),
+            tpm_pcrs: None,
         };
         let code = run(&args);
         assert_eq!(code, 0);
@@ -298,6 +327,7 @@ mod tests {
             export_pub: Some(pub_output.clone()),
             force: false,
             store: "file".to_string(),
+            tpm_pcrs: None,
         };
         let code = run(&args);
         assert_eq!(code, 0);
@@ -317,6 +347,7 @@ mod tests {
             export_pub: None,
             force: false,
             store: "file".to_string(),
+            tpm_pcrs: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -336,6 +367,7 @@ mod tests {
             export_pub: None,
             force: true,
             store: "file".to_string(),
+            tpm_pcrs: None,
         };
         let code = run(&args);
         assert_eq!(code, 0);
@@ -356,6 +388,7 @@ mod tests {
             export_pub: Some(pub_output.clone()),
             force: false,
             store: "file".to_string(),
+            tpm_pcrs: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -374,6 +407,7 @@ mod tests {
             export_pub: None,
             force: false,
             store: "file".to_string(),
+            tpm_pcrs: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -393,6 +427,7 @@ mod tests {
             export_pub: Some(pub_output.clone()),
             force: true,
             store: "file".to_string(),
+            tpm_pcrs: None,
         };
         let code = run(&args);
         assert_eq!(code, 0);
@@ -430,6 +465,7 @@ mod tests {
             export_pub: None,
             force: false,
             store: "foobar".to_string(),
+            tpm_pcrs: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -448,6 +484,7 @@ mod tests {
             export_pub: None,
             force: false,
             store: "tpm".to_string(),
+            tpm_pcrs: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -464,6 +501,7 @@ mod tests {
             export_pub: None,
             force: false,
             store: "yubihsm".to_string(),
+            tpm_pcrs: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -481,6 +519,7 @@ mod tests {
             export_pub: None,
             force: false,
             store: "os-keyring".to_string(),
+            tpm_pcrs: None,
         };
         let code = run(&args);
         assert_eq!(code, 2);
@@ -499,6 +538,7 @@ mod tests {
             export_pub: None,
             force: false,
             store: "tpm".to_string(),
+            tpm_pcrs: None,
         };
         let code = run(&args);
         // Either way it is exit 2; what we assert is that no file was opened.
@@ -519,6 +559,7 @@ mod tests {
             export_pub: None,
             force: false,
             store: "os-keyring".to_string(),
+            tpm_pcrs: None,
         };
         assert_eq!(run(&args), 0);
         let check = std::panic::catch_unwind(|| {
@@ -556,6 +597,7 @@ mod tests {
             export_pub: Some(export.clone()),
             force: false,
             store: "tpm".to_string(),
+            tpm_pcrs: None,
         };
         assert_eq!(run(&args), 0);
         let store = open_key_store("tpm", "tpm-op", Some(&output)).unwrap();
@@ -572,5 +614,45 @@ mod tests {
         };
         assert_eq!(run(&forced), 0);
         assert!(open_key_store("tpm", "other-kid", Some(&output)).is_err());
+
+        // Bound to PCR 23: recorded in the file and still opens.
+        let bound = KeygenArgs {
+            kid: "tpm-op".to_string(),
+            output: output.clone(),
+            export_pub: None,
+            force: true,
+            store: "tpm".to_string(),
+            tpm_pcrs: Some("23".into()),
+        };
+        assert_eq!(run(&bound), 0);
+        let sealed: invariant_core::keys::SealedKeyFile =
+            serde_json::from_str(&std::fs::read_to_string(&output).unwrap()).unwrap();
+        assert_eq!(sealed.pcrs, vec![23]);
+        assert!(open_key_store("tpm", "tpm-op", Some(&output)).is_ok());
+    }
+
+    #[test]
+    fn tpm_pcrs_need_the_tpm_store_and_a_valid_list() {
+        let dir = tmp_dir();
+        let output = dir.path().join("k.json");
+        let file_store = KeygenArgs {
+            kid: "k".into(),
+            output: output.clone(),
+            export_pub: None,
+            force: false,
+            store: "file".into(),
+            tpm_pcrs: Some("0,7".into()),
+        };
+        assert_eq!(run(&file_store), 2);
+        assert!(!output.exists(), "nothing written");
+        if cfg!(feature = "tpm") {
+            let bad = KeygenArgs {
+                store: "tpm".into(),
+                tpm_pcrs: Some("0,99".into()),
+                ..file_store
+            };
+            assert_eq!(run(&bad), 2);
+            assert!(!output.exists(), "nothing written");
+        }
     }
 }
