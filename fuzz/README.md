@@ -31,6 +31,10 @@ which runs under plain `cargo test`. The binding is enforced by
 | N-07 COSE-CBOR        | `fuzz_cose_envelope`     | inner CBOR / protected-header / payload decode of `SignedPca.raw` |
 | N-09 type confusion   | `wire.rs` (+ `fuzz_command_json`) | Deterministic: every node × every wrong JSON kind; nothing may be silently coerced |
 
+CI's `fuzz-targets` job type-checks every target on stable
+(`cargo check --manifest-path fuzz/Cargo.toml --bins`); running them
+still needs nightly and cargo-fuzz.
+
 ## Prerequisites
 
 ```sh

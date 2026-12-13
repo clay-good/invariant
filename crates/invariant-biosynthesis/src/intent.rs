@@ -603,9 +603,9 @@ mod tests {
     #[test]
     fn full_round_trip_intent_to_signed_pca() {
         use crate::authority::crypto::{generate_keypair, sign_pca, verify_signed_pca};
-        use rand::rngs::OsRng;
+        use rand::{rand_core::UnwrapErr, rngs::SysRng};
 
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let template = find_template("synthesize_dna_fragment").unwrap();

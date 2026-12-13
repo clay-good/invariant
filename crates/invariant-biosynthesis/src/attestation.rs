@@ -566,11 +566,11 @@ pub fn sign_attested_reading(
 mod tests {
     use super::*;
     use ed25519_dalek::SigningKey;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
 
     fn key_pair_in_map(kid: &str) -> (SigningKey, HashMap<String, VerifyingKey>) {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let mut m = HashMap::new();
         m.insert(kid.to_string(), sk.verifying_key());
         (sk, m)
@@ -606,8 +606,8 @@ mod tests {
 
     #[test]
     fn bad_signature_rejected() {
-        let signer = SigningKey::generate(&mut OsRng);
-        let attacker = SigningKey::generate(&mut OsRng);
+        let signer = SigningKey::generate(&mut UnwrapErr(SysRng));
+        let attacker = SigningKey::generate(&mut UnwrapErr(SysRng));
         let mut keys = HashMap::new();
         keys.insert("kid-1".to_string(), attacker.verifying_key());
         let mut v = AttestationVerifier::new(keys);
@@ -628,7 +628,7 @@ mod tests {
             "n",
             "{}",
             "kid-1",
-            &SigningKey::generate(&mut OsRng),
+            &SigningKey::generate(&mut UnwrapErr(SysRng)),
         );
         input.signature = "not-base64!!!".into();
         let err = v.verify_input(&input, now).unwrap_err();

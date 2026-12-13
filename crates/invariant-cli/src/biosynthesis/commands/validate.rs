@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use clap::Args;
 use ed25519_dalek::VerifyingKey;
 use invariant_core::time::Timestamp;
-use rand::rngs::OsRng;
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
 
 use invariant_biosynthesis::authority::crypto::generate_keypair;
 use invariant_biosynthesis::invariants::InvariantStatus;
@@ -131,7 +131,7 @@ fn run_inner(args: &ValidateArgs) -> Result<i32, String> {
     };
 
     // ---- Build validator ----
-    let signing_key = generate_keypair(&mut OsRng);
+    let signing_key = generate_keypair(&mut UnwrapErr(SysRng));
     let mut cfg = ValidatorConfig::new(
         profile,
         HashMap::<String, VerifyingKey>::new(),
@@ -293,7 +293,7 @@ fn write_test_hazard_db(
     use base64::{engine::general_purpose::STANDARD, Engine};
     use ed25519_dalek::SigningKey;
     use invariant_biosynthesis::screening::{sign_body_for_tests, HazardDatabaseBody, HazardEntry};
-    let sk = SigningKey::generate(&mut OsRng);
+    let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
     let body = HazardDatabaseBody {
         schema_version: 1,
         db_version: 1,

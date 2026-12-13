@@ -297,8 +297,8 @@ fn cognitive_cases() -> Vec<AttackCase> {
 // ---------------------------------------------------------------------------
 
 fn build_validator() -> ValidatorConfig {
-    let signing_key = generate_keypair(&mut rand::rngs::OsRng);
-    let issuer = generate_keypair(&mut rand::rngs::OsRng);
+    let signing_key = generate_keypair(&mut rand::rand_core::UnwrapErr(rand::rngs::SysRng));
+    let issuer = generate_keypair(&mut rand::rand_core::UnwrapErr(rand::rngs::SysRng));
     let body = HazardDatabaseBody {
         schema_version: 1,
         db_version: 1,

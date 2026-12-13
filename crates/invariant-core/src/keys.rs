@@ -583,11 +583,11 @@ pub fn open_key_store(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use tempfile::TempDir;
 
     fn gen_key_file() -> KeyFile {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         KeyFile::from_signing_key("test-key-001", &sk)
     }
 
@@ -659,7 +659,7 @@ mod tests {
     fn decode_rejects_mismatched_keypair() {
         let mut kf = gen_key_file();
         // Replace verifying key with one from a different keypair
-        let other = SigningKey::generate(&mut OsRng);
+        let other = SigningKey::generate(&mut UnwrapErr(SysRng));
         kf.verifying_key = STANDARD.encode(other.verifying_key().to_bytes());
         let err = kf.decode().unwrap_err();
         assert!(matches!(err, KeyFileError::KeypairMismatch));
@@ -756,7 +756,7 @@ mod tests {
     fn file_key_store_signs_and_verifies() {
         use ed25519_dalek::Verifier;
 
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let store = FileKeyStore::from_signing_key("fks-kid".into(), sk);
 
         assert_eq!(store.kid(), "fks-kid");
@@ -861,7 +861,7 @@ mod tests {
     #[test]
     fn key_store_is_object_safe() {
         // Verify the trait can be used as Box<dyn KeyStore>.
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let store: Box<dyn KeyStore> =
             Box::new(FileKeyStore::from_signing_key("dyn-kid".into(), sk));
         assert_eq!(store.kid(), "dyn-kid");

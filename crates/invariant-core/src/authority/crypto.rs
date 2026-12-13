@@ -138,7 +138,7 @@ pub(crate) fn decode_pca_payload(raw: &[u8], hop: usize) -> Result<Pca, Authorit
 }
 
 /// Generate a new Ed25519 keypair from the provided RNG.
-pub fn generate_keypair<R: rand::CryptoRng + rand::RngCore>(rng: &mut R) -> SigningKey {
+pub fn generate_keypair<R: rand::CryptoRng + ?Sized>(rng: &mut R) -> SigningKey {
     SigningKey::generate(rng)
 }
 
@@ -151,11 +151,11 @@ mod tests {
     use super::*;
     use crate::models::authority::Operation;
     use coset::{CoseSign1Builder, HeaderBuilder};
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::BTreeSet;
 
     fn gen_sk() -> SigningKey {
-        generate_keypair(&mut OsRng)
+        generate_keypair(&mut UnwrapErr(SysRng))
     }
 
     fn make_pca(kid: &str) -> Pca {

@@ -26,7 +26,14 @@ const SCANNED_FILES: &[&str] = &[
     "src/robotics/collector.rs",
 ];
 
-const FORBIDDEN: &[&str] = &["thread_rng", "OsRng", "SystemTime::now", "Instant::now"];
+const FORBIDDEN: &[&str] = &[
+    "thread_rng",
+    "rand::rng()",
+    "OsRng",
+    "SysRng",
+    "SystemTime::now",
+    "Instant::now",
+];
 
 const ALLOW_MARKER: &str = "spec-v11-2.0 allow";
 

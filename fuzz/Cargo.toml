@@ -9,13 +9,13 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-invariant-core = { path = "../crates/invariant-core" }
+invariant-core = { package = "invariant-protocol", path = "../crates/invariant-core" }
 invariant-robotics = { path = "../crates/invariant-robotics" }
 invariant-fuzz = { path = "../crates/invariant-fuzz" }
 invariant-sim = { path = "../crates/invariant-sim" }
 serde_json = "1.0"
-ed25519-dalek = { version = "2.1", features = ["rand_core"] }
-rand = "0.8"
+ed25519-dalek = { version = "3.0", features = ["rand_core"] }
+rand = "0.10"
 base64 = "0.22"
 
 # Prevent this from interfering with the workspace

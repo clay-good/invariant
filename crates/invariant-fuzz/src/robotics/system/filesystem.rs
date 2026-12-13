@@ -16,11 +16,11 @@ mod tests {
     use invariant_robotics::models::verdict::{
         AuthoritySummary, CheckResult, SignedVerdict, Verdict,
     };
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
 
     fn test_signing_key() -> (SigningKey, ed25519_dalek::VerifyingKey) {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         (sk, vk)
     }

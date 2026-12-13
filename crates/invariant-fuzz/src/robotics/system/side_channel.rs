@@ -11,7 +11,7 @@ mod tests {
         Command, CommandAuthority, EndEffectorPosition, JointState,
     };
     use invariant_robotics::validator::ValidatorConfig;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
     use std::time::Instant;
 
@@ -21,7 +21,7 @@ mod tests {
     ) {
         let name = invariant_robotics::profiles::list_builtins()[0];
         let profile = invariant_robotics::profiles::load_builtin(name).unwrap();
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         let kid = "sa15-kid".to_string();
         let mut trusted = HashMap::new();

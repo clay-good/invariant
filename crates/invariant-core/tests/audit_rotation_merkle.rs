@@ -23,7 +23,7 @@
 use ed25519_dalek::SigningKey;
 use invariant_core::audit::AuditLogger;
 use invariant_core::merkle::{inclusion_proof, leaf_hash, tree_root, verify_inclusion, Hash};
-use rand::rngs::OsRng;
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -105,7 +105,7 @@ fn jsonl_to_leaves(jsonl: &[u8]) -> Vec<Hash> {
 }
 
 fn fresh_key() -> SigningKey {
-    invariant_core::authority::crypto::generate_keypair(&mut OsRng)
+    invariant_core::authority::crypto::generate_keypair(&mut UnwrapErr(SysRng))
 }
 
 #[test]

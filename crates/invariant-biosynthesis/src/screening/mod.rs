@@ -461,7 +461,7 @@ pub fn sign_body_for_tests(
 mod tests {
     use super::*;
     use ed25519_dalek::SigningKey;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
 
     fn body_with_one_of_each() -> HazardDatabaseBody {
@@ -497,7 +497,7 @@ mod tests {
 
     #[test]
     fn loads_and_verifies_valid_signed_file() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &sk);
         let bytes = serde_json::to_vec(&signed).unwrap();
         let db = FileBackedHazardDatabase::from_bytes(&bytes, &trusted("issuer-1", &sk)).unwrap();
@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn rejects_tampered_body() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let mut signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &sk);
         // Mutate the body after signing.
         signed.body.db_version = 999;
@@ -519,8 +519,8 @@ mod tests {
 
     #[test]
     fn rejects_wrong_key() {
-        let signer = SigningKey::generate(&mut OsRng);
-        let attacker = SigningKey::generate(&mut OsRng);
+        let signer = SigningKey::generate(&mut UnwrapErr(SysRng));
+        let attacker = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &signer);
         let bytes = serde_json::to_vec(&signed).unwrap();
         // Trusted map has the *attacker's* key under the same kid.
@@ -531,7 +531,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_issuer() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &sk);
         let bytes = serde_json::to_vec(&signed).unwrap();
         let err =
@@ -541,7 +541,7 @@ mod tests {
 
     #[test]
     fn rejects_bad_schema_version() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let mut body = body_with_one_of_each();
         body.schema_version = 99;
         let signed = sign_body_for_tests(&body, "issuer-1", &sk);
@@ -553,7 +553,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_regex_pattern() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let mut body = body_with_one_of_each();
         body.dna_signatures[0].pattern = "(unclosed".into();
         let signed = sign_body_for_tests(&body, "issuer-1", &sk);
@@ -565,7 +565,7 @@ mod tests {
 
     #[test]
     fn screen_dna_hits_match() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &sk);
         let bytes = serde_json::to_vec(&signed).unwrap();
         let db = FileBackedHazardDatabase::from_bytes(&bytes, &trusted("issuer-1", &sk)).unwrap();
@@ -581,7 +581,7 @@ mod tests {
 
     #[test]
     fn screen_dna_lowercase_normalized() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &sk);
         let bytes = serde_json::to_vec(&signed).unwrap();
         let db = FileBackedHazardDatabase::from_bytes(&bytes, &trusted("issuer-1", &sk)).unwrap();
@@ -595,7 +595,7 @@ mod tests {
 
     #[test]
     fn screen_peptide_hits_match() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &sk);
         let bytes = serde_json::to_vec(&signed).unwrap();
         let db = FileBackedHazardDatabase::from_bytes(&bytes, &trusted("issuer-1", &sk)).unwrap();
@@ -610,7 +610,7 @@ mod tests {
 
     #[test]
     fn screen_chemical_hits_match() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &sk);
         let bytes = serde_json::to_vec(&signed).unwrap();
         let db = FileBackedHazardDatabase::from_bytes(&bytes, &trusted("issuer-1", &sk)).unwrap();
@@ -625,7 +625,7 @@ mod tests {
 
     #[test]
     fn screen_returns_empty_when_no_match() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &sk);
         let bytes = serde_json::to_vec(&signed).unwrap();
         let db = FileBackedHazardDatabase::from_bytes(&bytes, &trusted("issuer-1", &sk)).unwrap();
@@ -639,7 +639,7 @@ mod tests {
 
     #[test]
     fn screen_protocol_returns_empty() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &sk);
         let bytes = serde_json::to_vec(&signed).unwrap();
         let db = FileBackedHazardDatabase::from_bytes(&bytes, &trusted("issuer-1", &sk)).unwrap();
@@ -651,7 +651,7 @@ mod tests {
 
     #[test]
     fn freshness_starts_near_zero_and_window_default_30_days() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &sk);
         let bytes = serde_json::to_vec(&signed).unwrap();
         let db = FileBackedHazardDatabase::from_bytes(&bytes, &trusted("issuer-1", &sk)).unwrap();
@@ -665,7 +665,7 @@ mod tests {
 
     #[test]
     fn freshness_window_is_overridable() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &sk);
         let bytes = serde_json::to_vec(&signed).unwrap();
         let db = FileBackedHazardDatabase::from_bytes(&bytes, &trusted("issuer-1", &sk))
@@ -687,7 +687,7 @@ mod tests {
 
     #[test]
     fn consensus_requires_at_least_two_sources() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &sk);
         let bytes = serde_json::to_vec(&signed).unwrap();
         let db = Arc::new(
@@ -699,7 +699,7 @@ mod tests {
 
     #[test]
     fn consensus_any_policy_union_of_sources() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         // Source 1: has DNA pattern
         let body1 = HazardDatabaseBody {
             schema_version: 1,
@@ -752,7 +752,7 @@ mod tests {
 
     #[test]
     fn consensus_all_policy_requires_agreement() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let body1 = HazardDatabaseBody {
             schema_version: 1,
             db_version: 1,
@@ -796,7 +796,7 @@ mod tests {
 
     #[test]
     fn consensus_disagreement_annotated() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let body1 = HazardDatabaseBody {
             schema_version: 1,
             db_version: 1,
@@ -841,7 +841,7 @@ mod tests {
 
     #[test]
     fn consensus_freshness_takes_worst_case() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let signed = sign_body_for_tests(&body_with_one_of_each(), "issuer-1", &sk);
         let bytes = serde_json::to_vec(&signed).unwrap();
         let db1 = Arc::new(

@@ -192,7 +192,7 @@ mod tests {
     use invariant_robotics::models::verdict::{
         AuthoritySummary, CheckResult, SignedVerdict, Verdict,
     };
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
     use std::io::Write;
     use tempfile::NamedTempFile;
@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn valid_log_and_pubkey_returns_0() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 3);
         let key_file = write_pubkey_file(&sk);
         let args = args_for(log_file.path(), key_file.path());
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn empty_log_returns_0() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 0);
         let key_file = write_pubkey_file(&sk);
         let args = args_for(log_file.path(), key_file.path());
@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn nonexistent_log_returns_2() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let key_file = write_pubkey_file(&sk);
         let args = VerifyArgs {
             log: PathBuf::from("/nonexistent/audit.jsonl"),
@@ -337,7 +337,7 @@ mod tests {
 
     #[test]
     fn nonexistent_pubkey_returns_2() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 1);
         let args = VerifyArgs {
             log: log_file.path().to_path_buf(),
@@ -351,8 +351,8 @@ mod tests {
     #[test]
     fn wrong_key_returns_1() {
         // Log is signed with sk1 but we verify with sk2's public key.
-        let sk1 = generate_keypair(&mut OsRng);
-        let sk2 = generate_keypair(&mut OsRng);
+        let sk1 = generate_keypair(&mut UnwrapErr(SysRng));
+        let sk2 = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk1, 2);
         let key_file = write_pubkey_file(&sk2);
         let args = args_for(log_file.path(), key_file.path());
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn invalid_pubkey_json_returns_2() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 1);
         let mut bad_key_file = NamedTempFile::new().unwrap();
         writeln!(bad_key_file, "not valid json").unwrap();
@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn tampered_log_returns_1() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 1);
         let key_file = write_pubkey_file(&sk);
 
@@ -405,7 +405,7 @@ mod tests {
 
     #[test]
     fn small_log_file_is_within_size_limit_and_returns_ok() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 1);
         let key_file = write_pubkey_file(&sk);
         let meta = std::fs::metadata(log_file.path()).unwrap();
@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn merkle_root_matching_returns_0() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 3);
         let key_file = write_pubkey_file(&sk);
         let content = std::fs::read_to_string(log_file.path()).unwrap();
@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn merkle_root_mismatch_returns_1() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 3);
         let key_file = write_pubkey_file(&sk);
         let mut args = args_for(log_file.path(), key_file.path());
@@ -458,7 +458,7 @@ mod tests {
 
     #[test]
     fn merkle_root_malformed_hex_returns_2() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 1);
         let key_file = write_pubkey_file(&sk);
         let mut args = args_for(log_file.path(), key_file.path());
@@ -469,7 +469,7 @@ mod tests {
 
     #[test]
     fn merkle_root_with_sha256_prefix_is_accepted() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 2);
         let key_file = write_pubkey_file(&sk);
         let content = std::fs::read_to_string(log_file.path()).unwrap();
@@ -485,7 +485,7 @@ mod tests {
         // that value for an empty log rather than special-casing to "no
         // root computed". This is the corner case the operator hits when
         // they assert a root on a fresh log before any entries are appended.
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 0);
         let key_file = write_pubkey_file(&sk);
         let empty_root = super::hex_lower(&invariant_core::merkle::empty_tree_hash());
@@ -500,7 +500,7 @@ mod tests {
         // shape-validates the hex against the Pca.predecessor_digest
         // wire format and runs the rest of the verify pipeline normally.
         // Strict per-entry chain extraction is queued as a follow-up.
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 1);
         let key_file = write_pubkey_file(&sk);
         let mut args = args_for(log_file.path(), key_file.path());
@@ -511,7 +511,7 @@ mod tests {
 
     #[test]
     fn predecessor_digest_flag_rejects_malformed_hex() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 1);
         let key_file = write_pubkey_file(&sk);
         let mut args = args_for(log_file.path(), key_file.path());
@@ -522,7 +522,7 @@ mod tests {
 
     #[test]
     fn predecessor_digest_flag_accepts_sha256_prefix() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let log_file = write_valid_audit_log(&sk, 1);
         let key_file = write_pubkey_file(&sk);
         let mut args = args_for(log_file.path(), key_file.path());
@@ -538,7 +538,7 @@ mod tests {
     fn oversized_log_returns_2() {
         use std::io::Seek;
 
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let key_file = write_pubkey_file(&sk);
 
         // Create a sparse file that reports > 512 MiB via seek-and-write of a

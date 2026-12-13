@@ -68,11 +68,11 @@ mod tests {
     use crate::authority::crypto::generate_keypair;
     use ed25519_dalek::Verifier;
     use invariant_core::time::Timestamp;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
 
     #[test]
     fn actuation_command_signature_verifiable() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let joints = vec![JointState {
@@ -109,7 +109,7 @@ mod tests {
     fn signer_kid_covered_by_signature() {
         // S5-P1-01: signer_kid must be part of the signed payload.
         // Swapping signer_kid on the SignedActuationCommand must fail verification.
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let joints = vec![JointState {
@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn deterministic_signatures() {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let joints = vec![JointState {
             name: "j1".into(),
             position: 0.0,
@@ -165,7 +165,7 @@ mod tests {
     fn empty_joint_states_signature_verifiable() {
         // Finding 63: build_signed_actuation_command must accept an empty
         // joint_states slice and produce a signature that verifies correctly.
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let fixed_ts = invariant_core::time::Timestamp::from_unix(1_000_000_000, 0).unwrap();

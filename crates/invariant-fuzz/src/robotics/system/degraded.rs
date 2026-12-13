@@ -17,11 +17,11 @@ mod tests {
     };
     use invariant_robotics::validator::ValidatorConfig;
     use invariant_robotics::watchdog::{Watchdog, WatchdogError, WatchdogState};
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
 
     fn make_sk() -> SigningKey {
-        generate_keypair(&mut OsRng)
+        generate_keypair(&mut UnwrapErr(SysRng))
     }
 
     fn minimal_command(joint_name: &str) -> Command {

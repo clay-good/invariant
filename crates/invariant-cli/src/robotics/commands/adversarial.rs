@@ -699,7 +699,7 @@ mod tests {
     use super::*;
     use base64::{engine::general_purpose::STANDARD, Engine};
     use invariant_robotics::authority::crypto::generate_keypair;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::io::Write;
     use tempfile::{NamedTempFile, TempDir};
 
@@ -714,7 +714,7 @@ mod tests {
     }
 
     fn write_key_file() -> (NamedTempFile, ed25519_dalek::SigningKey) {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         let kf = crate::key_file::KeyFile {
             kid: "test-kid".into(),

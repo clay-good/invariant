@@ -104,11 +104,11 @@ mod tests {
     use crate::models::profile::BioProfile;
     use crate::models::verdict::AuthoritySummary;
     use ed25519_dalek::SigningKey;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
 
     fn make_keypair() -> SigningKey {
-        SigningKey::generate(&mut OsRng)
+        SigningKey::generate(&mut UnwrapErr(SysRng))
     }
 
     fn test_profile() -> BioProfile {

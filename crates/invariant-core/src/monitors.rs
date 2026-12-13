@@ -515,7 +515,9 @@ mod tests {
     #[test]
     fn hsm_connectivity_passes_with_file_key_store() {
         use crate::keys::FileKeyStore;
-        let sk = ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng);
+        let sk = ed25519_dalek::SigningKey::generate(&mut rand::rand_core::UnwrapErr(
+            rand::rngs::SysRng,
+        ));
         let store = FileKeyStore::from_signing_key("test".into(), sk);
         let result = check_hsm_connectivity(&store);
         assert!(result.is_ok());

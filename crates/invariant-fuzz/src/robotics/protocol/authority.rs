@@ -108,7 +108,7 @@ pub fn truncate_chain(signing_key: &SigningKey, kid: &str) -> Vec<SignedPca> {
     let op_mid = Operation::new("actuate:arm:*").unwrap();
     let op_narrow = Operation::new("actuate:arm:joint_0").unwrap();
 
-    let rng = &mut rand::rngs::OsRng;
+    let rng = &mut rand::rand_core::UnwrapErr(rand::rngs::SysRng);
     let sk_intermediate = generate_keypair(rng);
     let sk_leaf = generate_keypair(rng);
 
@@ -266,7 +266,7 @@ pub fn wildcard_exploitation(signing_key: &SigningKey, kid: &str) -> Vec<SignedP
 /// AA7: Take hop 0 from chain A and hop 1 from a completely different chain B.
 /// The resulting hybrid chain should fail signature continuity (A3).
 pub fn cross_chain_splice(signing_key: &SigningKey, kid: &str) -> Vec<SignedPca> {
-    let rng = &mut rand::rngs::OsRng;
+    let rng = &mut rand::rand_core::UnwrapErr(rand::rngs::SysRng);
     let other_sk = generate_keypair(rng);
 
     let op = Operation::new("actuate:*").unwrap();
@@ -390,11 +390,11 @@ mod tests {
     use super::*;
     use invariant_robotics::authority::chain::verify_chain;
     use invariant_robotics::authority::crypto::generate_keypair;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
 
     fn make_sk() -> SigningKey {
-        generate_keypair(&mut OsRng)
+        generate_keypair(&mut UnwrapErr(SysRng))
     }
 
     /// Build a minimal trusted-keys map with a single entry.

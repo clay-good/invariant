@@ -561,16 +561,21 @@ invariant/
 
 ```toml
 [dependencies]
-ed25519-dalek = { version = "2.1", features = ["rand_core"] }
-coset = "0.3"
-sha2 = "0.10"
+ed25519-dalek = { version = "3.0", features = ["rand_core"] }
+coset = "0.4"
+sha2 = "0.11"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-chrono = { version = "0.4", features = ["serde"] }
-base64 = "0.22"
-rand = "0.8"
+jiff = { version = "1.0", default-features = false, features = ["std"] }
+base64 = "0.23"
+rand = "0.10"
+regex = "1.11"
 thiserror = "2.0"
+tracing = "0.1"
 ```
+
+(Mirrors `[workspace.dependencies]` in the root `Cargo.toml`, which is
+authoritative.)
 
 Every crate: widely used, RustSec audited, actively maintained.
 

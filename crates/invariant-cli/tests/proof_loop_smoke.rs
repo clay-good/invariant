@@ -25,7 +25,7 @@ use invariant_cli::robotics::commands::verify_package::{
     run as run_verify_package, VerifyPackageArgs,
 };
 use invariant_robotics::proof_package::CampaignSummary;
-use rand::rngs::OsRng;
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 // ---------------------------------------------------------------------------
 
 fn keypair() -> (SigningKey, VerifyingKey) {
-    let sk = invariant_robotics::authority::crypto::generate_keypair(&mut OsRng);
+    let sk = invariant_robotics::authority::crypto::generate_keypair(&mut UnwrapErr(SysRng));
     let vk = sk.verifying_key();
     (sk, vk)
 }

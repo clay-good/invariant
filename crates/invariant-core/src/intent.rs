@@ -557,9 +557,9 @@ mod tests {
     #[test]
     fn full_round_trip_intent_to_signed_pca() {
         use crate::authority::crypto::{generate_keypair, sign_pca, verify_signed_pca};
-        use rand::rngs::OsRng;
+        use rand::{rand_core::UnwrapErr, rngs::SysRng};
 
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
 
         let template = find_template("pick_and_place").unwrap();
@@ -593,8 +593,8 @@ mod tests {
     // be re-loaded into a focused debug run.
 
     fn random_intent(rng: &mut rand::rngs::StdRng) -> ResolvedIntent {
-        use rand::seq::SliceRandom;
-        use rand::Rng;
+        use rand::seq::IndexedRandom;
+        use rand::RngExt;
 
         // Principals drawn from a small pool of valid identifier shapes.
         const PRINCIPALS: &[&str] = &["alice", "bob", "carol", "ops-1", "ops-2", "forge", "root"];
@@ -614,21 +614,19 @@ mod tests {
 
         let principal = PRINCIPALS.choose(rng).unwrap().to_string();
         let kid = KIDS.choose(rng).unwrap().to_string();
-        let op_count = rng.gen_range(1..=OPS.len());
-        let mut operations: Vec<String> = OPS
-            .choose_multiple(rng, op_count)
-            .map(|s| s.to_string())
-            .collect();
+        let op_count = rng.random_range(1..=OPS.len());
+        let mut operations: Vec<String> =
+            OPS.sample(rng, op_count).map(|s| s.to_string()).collect();
         // Inject a few duplicates so the BTreeSet dedup path is exercised.
-        if !operations.is_empty() && rng.gen_bool(0.25) {
+        if !operations.is_empty() && rng.random_bool(0.25) {
             operations.push(operations[0].clone());
         }
 
         // Mix `Some`/`None` expiry and `Some`/`None` nbf via duration.
         // ResolvedIntent only carries `expiry`; we'll inject nbf at the PCA
         // layer after the first round-trip.
-        let expiry = if rng.gen_bool(0.5) {
-            Some(Timestamp::now() + SignedDuration::from_secs(rng.gen_range(1..=3600)))
+        let expiry = if rng.random_bool(0.5) {
+            Some(Timestamp::now() + SignedDuration::from_secs(rng.random_range(1..=3600)))
         } else {
             None
         };

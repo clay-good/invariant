@@ -19,7 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`fuzz/reference/`) for P1/P2/P3/P5/P8, diffed against the Rust validator
   over 50,000 seeded adversarial commands on every `cargo test` run.
 
+### Changed
+- `rand` 0.8 → 0.10 workspace-wide, required by ed25519-dalek 3 (rand_core
+  0.10). OS randomness is now `rand_core::UnwrapErr(rand::rngs::SysRng)`;
+  `generate_keypair` takes any `R: CryptoRng + ?Sized`. The simulator's
+  determinism guard also forbids `SysRng` and `rand::rng()`.
+
 ### Fixed
+- The cargo-fuzz workspace (`fuzz/`) did not resolve after `invariant-core`
+  was published as `invariant-protocol`, so no libFuzzer target had built
+  since 0.0.3. It now builds, and a new CI job type-checks it on stable.
 - `invariant robotics generate15m` allocation table now matches the
   campaign spec §3 exactly. 102 of 106 rows had drifted in scenario name
   and/or episode count (whole categories C–N were relabeled). A new test
@@ -31,10 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Security
 - `serde_json` 1.0.154 → 1.0.157 (RUSTSEC-2026-0649 and two other serde_json
-  advisories). RUSTSEC-2026-0620 (curve25519-dalek AVX-512 backend) is
-  ignored in `deny.toml` with a rationale: unreachable on the stable
-  toolchain this workspace builds with. The real fix, ed25519-dalek 3, is
-  pending a rand 0.8 → 0.9+ migration.
+  advisories).
+- `ed25519-dalek` 2 → 3, which moves `curve25519-dalek` 4.1.3 → 5.1.0 and
+  clears RUSTSEC-2026-0620 (AVX-512 backend scalar-multiplication bug).
+  `deny.toml` carries no advisory ignores.
 - P1 (joint limits) now rejects a command that names the same joint more
   than once. Previously each copy was range-checked on its own, so an
   ambiguous command could be approved.

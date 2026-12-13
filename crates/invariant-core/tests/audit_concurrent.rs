@@ -13,7 +13,7 @@
 use ed25519_dalek::SigningKey;
 use invariant_core::audit::{verify_log, AuditLogger};
 use invariant_core::models::audit::{BindingContext, SignedAuditEntry};
-use rand::rngs::OsRng;
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -33,7 +33,7 @@ const PER_THREAD: usize = 1_000;
 
 #[test]
 fn concurrent_appends_across_executors_chain_verifies() {
-    let sk = SigningKey::generate(&mut OsRng);
+    let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
     let vk = sk.verifying_key();
     let mut sink: Vec<u8> = Vec::new();
     {

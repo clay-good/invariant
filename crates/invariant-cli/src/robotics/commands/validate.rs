@@ -382,7 +382,7 @@ mod tests {
     use invariant_robotics::authority::crypto::{generate_keypair, sign_pca};
     use invariant_robotics::models::authority::{Operation, Pca};
     use invariant_robotics::models::command::{Command, CommandAuthority, JointState};
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::io::Write;
     use tempfile::{NamedTempFile, TempDir};
 
@@ -403,7 +403,7 @@ mod tests {
 
     /// Write a full key file (public + secret) to a temp file.
     fn write_key_file() -> (NamedTempFile, ed25519_dalek::SigningKey) {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let vk = sk.verifying_key();
         let kf = crate::key_file::KeyFile {
             kid: "test-kid".into(),

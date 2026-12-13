@@ -328,12 +328,12 @@ mod tests {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use ed25519_dalek::Verifier;
     use invariant_core::time::Timestamp;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use serde::Serialize;
     use std::collections::HashMap;
 
     fn make_signing_key() -> SigningKey {
-        generate_keypair(&mut OsRng)
+        generate_keypair(&mut UnwrapErr(SysRng))
     }
 
     fn default_safe_stop() -> SafeStopProfile {

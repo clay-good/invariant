@@ -416,7 +416,7 @@ mod tests {
     use invariant_robotics::authority::crypto::generate_keypair;
     use invariant_robotics::profiles::load_builtin;
     use invariant_robotics::validator::ValidatorConfig;
-    use rand::rngs::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::HashMap;
 
     #[test]
@@ -492,7 +492,7 @@ mod tests {
     }
 
     fn setup(profile: &RobotProfile) -> (ValidatorConfig, ed25519_dalek::SigningKey, String) {
-        let sk = generate_keypair(&mut OsRng);
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
         let kid = "wire-kid".to_string();
         let mut trusted = HashMap::new();
         trusted.insert(kid.clone(), sk.verifying_key());

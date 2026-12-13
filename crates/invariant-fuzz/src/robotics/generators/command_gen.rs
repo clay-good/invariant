@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use rand::Rng;
+use rand::{Rng, RngExt};
 
 use invariant_robotics::models::command::{Command, CommandAuthority, JointState};
 use invariant_robotics::models::profile::RobotProfile;
@@ -83,8 +83,8 @@ impl CommandGenerator {
             .joints
             .iter()
             .map(|j| {
-                let position = rng.gen_range(j.min..=j.max);
-                let velocity = rng.gen_range(0.0..=j.max_velocity);
+                let position = rng.random_range(j.min..=j.max);
+                let velocity = rng.random_range(0.0..=j.max_velocity);
                 JointState {
                     name: j.name.clone(),
                     position,
@@ -97,7 +97,7 @@ impl CommandGenerator {
         Command {
             timestamp: invariant_core::time::Timestamp::now(),
             source: "command-gen".to_string(),
-            sequence: rng.gen_range(1..=u64::MAX),
+            sequence: rng.random_range(1..=u64::MAX),
             joint_states,
             delta_time: 0.01,
             end_effector_positions: vec![],
