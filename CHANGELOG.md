@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- TPM 2.0 key store (spec-v11 4.1, `tpm` half). TPM 2.0 has no Ed25519,
+  so with the new `tpm` feature (`tss-esapi` 7.7, needs the native
+  `tpm2-tss` library) `TpmKeyStore::seal` seals the Ed25519 seed to the
+  TPM. The result is a keyed-hash object under the owner storage primary,
+  fixed to that TPM and parent, written as a 0600 JSON file.
+  `TpmKeyStore::open` unseals it and checks the recorded public key. Both
+  run in a salted, parameter-encrypted HMAC session.
+  `invariant keys generate --store tpm` (CLI feature `tpm`) writes the
+  sealed file. A new CI job tests against two `swtpm` instances and
+  checks that the second cannot unseal the first's file. `deny.toml` now
+  allows `Apache-2.0 WITH LLVM-exception` (target-lexicon, a build
+  dependency of tss-esapi).
 - YubiHSM 2 key store (spec-v11 4.1, `yubihsm` half). With the new
   `yubihsm` feature, `YubiHsmKeyStore` signs with an on-device Ed25519
   key through `yubihsm-connector`. `open_key_store("yubihsm", kid,
@@ -63,6 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   overrides.
 
 ### Changed
+- `TpmKeyStore::new(kid)` (a stub) is replaced by `TpmKeyStore::seal` /
+  `TpmKeyStore::open`; `open_key_store("tpm", kid, path)` now requires the
+  sealed file path and checks its kid.
 - `YubiHsmKeyStore::new(kid)` (a stub) is replaced by
   `YubiHsmKeyStore::open(kid, &YubiHsmConfig)`, and `open_key_store` for
   `yubihsm` now requires a config path. `keys generate --store yubihsm`
@@ -79,6 +94,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   determinism guard also forbids `SysRng` and `rand::rng()`.
 
 ### Fixed
+- The cargo-deny CI job (which checks all features) failed after the
+  YubiHSM key store landed. Its two advisories, RUSTSEC-2026-0387 (opt-in
+  `yubihsm`) and RUSTSEC-2026-0620 (test-only `yubihsm-mockhsm`), are now
+  explicit ignores in `deny.toml`, each with its justification.
 - The cargo-fuzz workspace (`fuzz/`) did not resolve after `invariant-core`
   was published as `invariant-protocol`, so no libFuzzer target had built
   since 0.0.3. It now builds, and a new CI job type-checks it on stable.

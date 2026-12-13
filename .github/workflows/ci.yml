@@ -115,6 +115,31 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test -p invariant-protocol --features yubihsm-mockhsm --lib -- keys
 
+  tpm:
+    # spec-v11 4.1: TpmKeyStore seals an Ed25519 seed to a software TPM
+    # (swtpm); a second swtpm must refuse to unseal it.
+    name: TPM (swtpm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libtss2-dev swtpm swtpm-tools
+      - name: start two software TPMs
+        run: |
+          for n in 1 2; do
+            mkdir -p /tmp/swtpm$n
+            swtpm socket --tpm2 --tpmstate dir=/tmp/swtpm$n \
+              --server type=tcp,port=23${n}1 --ctrl type=tcp,port=23${n}2 \
+              --flags not-need-init,startup-clear --daemon
+          done
+      - run: >-
+          cargo test -p invariant-protocol -p invariant-firewall
+          --features invariant-protocol/tpm,invariant-firewall/tpm --lib -- tpm
+        env:
+          TPM_AVAILABLE: "1"
+          TCTI: swtpm:host=127.0.0.1,port=2311
+          INVARIANT_TPM_OTHER_TCTI: swtpm:host=127.0.0.1,port=2321
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
