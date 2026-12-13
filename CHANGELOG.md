@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `invariant robotics validate --key-store {file|os-keyring|tpm|yubihsm}`
+  (with `--key-id` for yubihsm) signs verdicts, actuation commands and the
+  audit log with a key store instead of a secret key file. For
+  `os-keyring`, `--key` is the public key file and must match the keyring
+  entry. `--mode forge` still requires `file`. New CLI feature `yubihsm`.
+- `invariant_core::keys::SigningIdentity`: an in-memory key or any
+  `KeyStore`. Store signatures are verified against the store's public key
+  before use.
 - HMMER homology engine. With the `hmmer` feature on
   `invariant-biosynthesis`, `HmmerHomologyEngine` runs HMMER's `phmmer`
   as a subprocess (no FFI) and reports query frames whose full-sequence
@@ -83,6 +91,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   overrides.
 
 ### Changed
+- `ValidatorConfig::new`, `Watchdog::new`, `AuditLogger::{new, resume,
+  open_file}` now take `impl Into<SigningIdentity>`; existing callers that
+  pass a `SigningKey` compile unchanged. `build_signed_actuation_command`
+  takes `&SigningIdentity`. New error variants `ValidatorError::Signing`
+  and `AuditError::Signing` report a key store that failed to sign.
 - `TpmKeyStore::new(kid)` (a stub) is replaced by `TpmKeyStore::seal` /
   `TpmKeyStore::open`; `open_key_store("tpm", kid, path)` now requires the
   sealed file path and checks its kid.
@@ -102,6 +115,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   determinism guard also forbids `SysRng` and `rand::rng()`.
 
 ### Fixed
+- The TPM key store never flushed its HMAC session, and leaked the storage
+  primary if starting the session failed. Without a resource manager (a
+  bare `swtpm` or `/dev/tpm0`) each leak held one of the TPM's few
+  transient slots until reset. Both are now flushed on every path.
 - With the `hmmer` feature, `HmmerHomologyEngine::scan` was a stub that
   returned no matches, so a screen using it would have passed every
   sequence. The validator's `homology_engine_status` check also claimed

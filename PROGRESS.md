@@ -2413,6 +2413,18 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     CLI `keys generate --store tpm` was also tested against swtpm. CI job
     "TPM (swtpm)" is new. The monitors test that needed an unavailable
     store now uses a local test double.
+  - **Signing from key stores (2026-12-13)** — `SigningIdentity`
+    (in-memory key or any `KeyStore`, store signatures verified before
+    use) now backs `ValidatorConfig`, `Watchdog`, `AuditLogger` and
+    actuation signing. `robotics validate --key-store
+    {file|os-keyring|tpm|yubihsm}` uses it through
+    [crates/invariant-cli/src/key_source.rs](crates/invariant-cli/src/key_source.rs).
+    Verified:
+    - real macOS Keychain: validate end to end, audit log verifies,
+      mismatched entry refused, forge refused
+    - swtpm: sign with the sealed key; 20 back-to-back runs on one swtpm
+      stay green after flushing the leaked HMAC session
+    - MockHSM: audit log signed on the device verifies
 
   - **HMMER homology engine (2026-12-13)** — `HmmerHomologyEngine` in
     [crates/invariant-biosynthesis/src/invariants/homology/hmmer.rs](crates/invariant-biosynthesis/src/invariants/homology/hmmer.rs)

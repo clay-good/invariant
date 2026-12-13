@@ -25,6 +25,9 @@ os-keyring = ["invariant-core/os-keyring"]
 # `keys generate --store tpm`: seal the secret to the TPM 2.0 (needs the
 # native tpm2-tss library).
 tpm = ["invariant-core/tpm"]
+# `robotics validate --key-store yubihsm`: sign on a YubiHSM 2 through
+# yubihsm-connector.
+yubihsm = ["invariant-core/yubihsm"]
 
 [dependencies]
 invariant-core.workspace = true

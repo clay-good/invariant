@@ -14,8 +14,8 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::marker::PhantomData;
 
+use crate::keys::SigningIdentity;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use ed25519_dalek::SigningKey;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use thiserror::Error;
@@ -38,6 +38,13 @@ pub enum AuditError {
     #[error("serialization failed: {reason}")]
     Serialization {
         /// Human-readable description of the serialization failure.
+        reason: String,
+    },
+
+    /// The signing key or key store could not sign the entry.
+    #[error("signing failed: {reason}")]
+    Signing {
+        /// Human-readable description of the signing failure.
         reason: String,
     },
 
@@ -162,7 +169,7 @@ pub enum AuditVerifyError {
 /// in-memory buffer for testing, and over the input/verdict types `I`/`V`.
 pub struct AuditLogger<W: Write, I, V> {
     writer: W,
-    signing_key: SigningKey,
+    signing_key: SigningIdentity,
     signer_kid: String,
     sequence: u64,
     previous_hash: String,
@@ -196,10 +203,10 @@ where
 {
     /// Create a new audit logger starting at sequence 0 with an empty
     /// previous_hash (genesis).
-    pub fn new(writer: W, signing_key: SigningKey, signer_kid: String) -> Self {
+    pub fn new(writer: W, signing_key: impl Into<SigningIdentity>, signer_kid: String) -> Self {
         Self {
             writer,
-            signing_key,
+            signing_key: signing_key.into(),
             signer_kid,
             sequence: 0,
             previous_hash: String::new(),
@@ -218,14 +225,14 @@ where
     /// from the correct sequence number and hash chain position.
     pub fn resume(
         writer: W,
-        signing_key: SigningKey,
+        signing_key: impl Into<SigningIdentity>,
         signer_kid: String,
         next_sequence: u64,
         last_entry_hash: String,
     ) -> Self {
         Self {
             writer,
-            signing_key,
+            signing_key: signing_key.into(),
             signer_kid,
             sequence: next_sequence,
             previous_hash: last_entry_hash,
@@ -409,8 +416,12 @@ where
         entry: &AuditEntry<I, V>,
         entry_bytes: &[u8],
     ) -> Result<SignedAuditEntry<I, V>, AuditError> {
-        use ed25519_dalek::Signer;
-        let signature = self.signing_key.sign(entry_bytes);
+        let signature = self
+            .signing_key
+            .sign(entry_bytes)
+            .map_err(|e| AuditError::Signing {
+                reason: e.to_string(),
+            })?;
 
         Ok(SignedAuditEntry {
             entry: entry.clone(),
@@ -449,7 +460,7 @@ where
     /// Concurrent writers are NOT supported.
     pub fn open_file(
         path: &std::path::Path,
-        signing_key: SigningKey,
+        signing_key: impl Into<SigningIdentity>,
         signer_kid: String,
     ) -> Result<Self, AuditError> {
         let mut file = std::fs::OpenOptions::new()
@@ -458,6 +469,7 @@ where
             .create(true)
             .open(path)?;
 
+        let signing_key = signing_key.into();
         let (next_sequence, last_entry_hash) = read_last_line::<I, V>(&mut file)?;
 
         let file_size = file.metadata().map(|m| m.len()).unwrap_or(0);

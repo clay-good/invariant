@@ -35,9 +35,17 @@ pub struct ValidateArgs {
     /// Mutually exclusive with --command (P2-10).
     #[arg(long, value_name = "BATCH_FILE", conflicts_with = "command")]
     pub batch: Option<PathBuf>,
-    /// Path to the key file.
+    /// Path to the key file. With `--key-store` other than `file`: the
+    /// public key file (os-keyring), the sealed key file (tpm) or the device
+    /// config (yubihsm).
     #[arg(long, value_name = "KEY_FILE")]
     pub key: PathBuf,
+    /// Where the signing key lives: `file|os-keyring|tpm|yubihsm`.
+    #[arg(long, value_name = "STORE", default_value = "file")]
+    pub key_store: String,
+    /// Key id, required with `--key-store yubihsm`.
+    #[arg(long, value_name = "KID")]
+    pub key_id: Option<String>,
     /// Validation mode: guardian (full firewall), shadow (log-only), or forge (self-signed authority).
     #[arg(long, value_enum, default_value = "guardian")]
     pub mode: ValidationMode,
@@ -103,50 +111,42 @@ pub fn run(args: &ValidateArgs) -> i32 {
         }
     };
 
-    // Load key file.
-    let kf = match crate::key_file::load_key_file(&key_path) {
-        Ok(kf) => kf,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 2;
-        }
-    };
-    let (signing_key, verifying_key, kid) = match crate::key_file::load_signing_key(&kf) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 2;
-        }
-    };
-
-    // Capture raw bytes before signing_key is consumed by ValidatorConfig::new.
-    // Both the validator config and the audit logger need independent SigningKey
-    // instances; constructing both from the same raw bytes avoids a redundant
-    // sign + encode round-trip.
-    let raw_key_bytes = signing_key.to_bytes();
+    // Load the signing key from the selected store.
+    let signer =
+        match crate::key_source::load_signer(&args.key_store, &key_path, args.key_id.as_deref()) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 2;
+            }
+        };
+    // Forge mode self-signs authority chains with the raw key.
+    if matches!(args.mode, ValidationMode::Forge) && signer.raw.is_none() {
+        eprintln!("error: --mode forge needs --key-store file (it self-signs authority chains)");
+        return 2;
+    }
+    let kid = signer.kid.clone();
+    let verifying_key = signer.verifying_key;
 
     // Build trusted keys: in all modes, trust the Invariant instance's own key.
     let mut trusted_keys = HashMap::new();
     trusted_keys.insert(kid.clone(), verifying_key);
 
-    // Build validator config (consumes signing_key).
-    let config = match ValidatorConfig::new(profile, trusted_keys, signing_key, kid.clone()) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 2;
-        }
-    };
+    let config =
+        match ValidatorConfig::new(profile, trusted_keys, signer.identity.clone(), kid.clone()) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 2;
+            }
+        };
 
-    // Construct audit and forge signing keys from the same raw bytes.
-    // All three instances (config, audit, forge) derive from the same key
-    // material without any extra encoding/decoding round-trip.
-    let audit_sk = SigningKey::from_bytes(&raw_key_bytes);
-    // forge_sk is used in forge mode to self-sign PCA chains per command.
-    let forge_sk = SigningKey::from_bytes(&raw_key_bytes);
+    // Forge mode only: the raw key (present whenever mode is forge, checked
+    // above).
+    let forge_sk = signer.raw.clone();
     let mut logger = match invariant_robotics::audit::AuditLogger::open_file(
         &args.audit_log,
-        audit_sk,
+        signer.identity.clone(),
         kid.clone(),
     ) {
         Ok(l) => l,
@@ -220,7 +220,7 @@ pub fn run(args: &ValidateArgs) -> i32 {
             let exit = process_one_command(
                 &mut cmd,
                 mode,
-                &forge_sk,
+                forge_sk.as_ref(),
                 &kid,
                 &config,
                 &mut logger,
@@ -244,7 +244,7 @@ pub fn run(args: &ValidateArgs) -> i32 {
         let exit = process_one_command(
             &mut cmd,
             mode,
-            &forge_sk,
+            forge_sk.as_ref(),
             &kid,
             &config,
             &mut logger,
@@ -293,7 +293,7 @@ pub fn run(args: &ValidateArgs) -> i32 {
 fn process_one_command(
     cmd: &mut Command,
     mode: &ValidationMode,
-    forge_sk: &SigningKey,
+    forge_sk: Option<&SigningKey>,
     kid: &str,
     config: &ValidatorConfig,
     logger: &mut invariant_robotics::audit::AuditLogger<std::fs::File>,
@@ -305,6 +305,10 @@ fn process_one_command(
 
     // In forge mode, auto-generate a self-signed PCA chain.
     if matches!(mode, ValidationMode::Forge) {
+        let Some(forge_sk) = forge_sk else {
+            eprintln!("error: forge mode needs a file key");
+            return 2;
+        };
         if let Err(e) = forge_authority(cmd, forge_sk, kid, "forge") {
             eprintln!("error: forge mode PCA generation failed: {e}");
             return 2;
@@ -505,6 +509,8 @@ mod tests {
             command: command.map(|p| p.to_path_buf()),
             batch: batch.map(|p| p.to_path_buf()),
             key: key.to_path_buf(),
+            key_store: "file".into(),
+            key_id: None,
             mode,
             audit_log: audit_log.to_path_buf(),
         }
@@ -626,6 +632,68 @@ mod tests {
         assert_eq!(code, 1, "guardian mode with missing PCA chain must exit 1");
     }
 
+    /// End to end with a key in the OS keyring: verdicts and the audit log
+    /// are signed by the keyring key, and forge mode is refused.
+    #[cfg(feature = "os-keyring")]
+    #[test]
+    fn os_keyring_key_signs_verdicts_and_audit_log() {
+        use invariant_core::keys::OsKeyringStore;
+        let dir = TempDir::new().unwrap();
+        let profile_tmp = write_profile();
+        let sk = generate_keypair(&mut UnwrapErr(SysRng));
+        let kid = format!("invariant-validate-test-{}", std::process::id());
+        let pub_path = dir.path().join("k.pub.json");
+        crate::key_file::write_key_file(
+            &pub_path,
+            &crate::key_file::KeyFile {
+                kid: kid.clone(),
+                public_key: STANDARD.encode(sk.verifying_key().as_bytes()),
+                secret_key: None,
+            },
+        )
+        .unwrap();
+        let mut cmd_file = NamedTempFile::new().unwrap();
+        cmd_file
+            .write_all(command_without_chain_json().as_bytes())
+            .unwrap();
+        cmd_file.flush().unwrap();
+        let audit_log = dir.path().join("audit.jsonl");
+        let mut args = args_for(
+            profile_tmp.path(),
+            &pub_path,
+            Some(cmd_file.path()),
+            None,
+            ValidationMode::Guardian,
+            &audit_log,
+        );
+        args.key_store = "os-keyring".into();
+
+        OsKeyringStore::store(&kid, &sk).unwrap();
+        let result = std::panic::catch_unwind(|| {
+            assert_eq!(run(&args), 1, "missing chain is still rejected");
+            let log = std::fs::read_to_string(&audit_log).unwrap();
+            assert_eq!(
+                invariant_robotics::audit::verify_log(&log, &sk.verifying_key()).unwrap(),
+                1
+            );
+            let forge = ValidateArgs {
+                mode: ValidationMode::Forge,
+                key_store: "os-keyring".into(),
+                ..args_for(
+                    profile_tmp.path(),
+                    &pub_path,
+                    Some(cmd_file.path()),
+                    None,
+                    ValidationMode::Forge,
+                    &audit_log,
+                )
+            };
+            assert_eq!(run(&forge), 2, "forge needs a file key");
+        });
+        OsKeyringStore::delete(&kid).unwrap();
+        result.unwrap();
+    }
+
     // -----------------------------------------------------------------------
     // Finding 6: Shadow mode — rejected command, exit 2
     // -----------------------------------------------------------------------
@@ -705,6 +773,8 @@ mod tests {
             batch: None,
             key: key_tmp.path().to_path_buf(),
             mode: ValidationMode::Guardian,
+            key_store: "file".into(),
+            key_id: None,
             audit_log,
         };
         assert_eq!(run(&args), 2, "missing profile must return 2");
@@ -721,6 +791,8 @@ mod tests {
             batch: None,
             key: PathBuf::from("/nonexistent/key.json"),
             mode: ValidationMode::Guardian,
+            key_store: "file".into(),
+            key_id: None,
             audit_log,
         };
         assert_eq!(run(&args), 2, "missing key must return 2");
@@ -736,6 +808,8 @@ mod tests {
             batch: None,
             key: key_tmp.path().to_path_buf(),
             mode: ValidationMode::Guardian,
+            key_store: "file".into(),
+            key_id: None,
             // Use a non-existent directory to force the audit log open to fail.
             audit_log: PathBuf::from("/nonexistent/dir/audit.jsonl"),
         };
@@ -1015,6 +1089,8 @@ mod tests {
             batch: None,
             key: key_tmp.path().to_path_buf(),
             mode: ValidationMode::Guardian,
+            key_store: "file".into(),
+            key_id: None,
             audit_log,
         };
         assert_eq!(run(&args), 2, "profile path with .. must return 2");
@@ -1031,6 +1107,8 @@ mod tests {
             batch: None,
             key: PathBuf::from("../../secret/key.json"),
             mode: ValidationMode::Guardian,
+            key_store: "file".into(),
+            key_id: None,
             audit_log,
         };
         assert_eq!(run(&args), 2, "key path with .. must return 2");

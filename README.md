@@ -41,8 +41,15 @@ invariant robotics validate \
 
 With a CLI built with `--features os-keyring`, `keys generate --store
 os-keyring` keeps the secret in the OS credential manager and writes only
-the public key to `--output`. Commands that sign with `--key` still read a
-secret key file.
+the public key to `--output`.
+
+`robotics validate` can sign with a key that never sits in a file:
+`--key-store os-keyring --key alice.pub.json` (the public file selects
+and checks the keyring entry), `--key-store tpm --key alice.tpm.json`, or
+`--key-store yubihsm --key hsm.json --key-id alice` (CLI features
+`os-keyring`, `tpm`, `yubihsm`). Verdicts, actuation commands and the
+audit log are all signed by that store. `--mode forge` still needs a file
+key. Other signing commands still read a secret key file.
 
 Validate a biosynthesis bundle:
 

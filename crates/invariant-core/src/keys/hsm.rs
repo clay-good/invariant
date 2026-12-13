@@ -292,6 +292,32 @@ mod tests {
         }
 
         #[test]
+        fn yubihsm_signing_identity_signs_a_verifiable_audit_log() {
+            let client = mock_client();
+            generate(&client, 100, Algorithm::Ed25519);
+            let store = YubiHsmKeyStore::from_client("hsm-kid", client, 100).unwrap();
+            let vk = store.verifying_key().unwrap();
+            let id = crate::keys::SigningIdentity::from(Box::new(store) as Box<dyn KeyStore>);
+            assert_eq!(id.backend_name(), "yubihsm");
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("audit.jsonl");
+            let mut logger = crate::audit::AuditLogger::<std::fs::File, String, String>::open_file(
+                &path,
+                id,
+                "hsm-kid".into(),
+            )
+            .unwrap();
+            logger.log(&"cmd-1".into(), &"ok".into()).unwrap();
+            logger.log(&"cmd-2".into(), &"ok".into()).unwrap();
+            drop(logger);
+            let jsonl = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(
+                crate::audit::verify_log::<String, String>(&jsonl, &vk).unwrap(),
+                2
+            );
+        }
+
+        #[test]
         fn yubihsm_signature_that_does_not_match_the_key_fails_closed() {
             let client = mock_client();
             generate(&client, 100, Algorithm::Ed25519);

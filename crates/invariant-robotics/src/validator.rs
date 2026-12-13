@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use ed25519_dalek::{SigningKey, VerifyingKey};
+use ed25519_dalek::VerifyingKey;
 use invariant_core::time::Timestamp;
 use thiserror::Error;
 
@@ -45,6 +45,13 @@ pub enum ValidatorError {
     #[error("profile validation failed: {0}")]
     InvalidProfile(#[from] ValidationError),
 
+    /// The signing key or key store failed to sign a verdict or command.
+    #[error("signing failed: {reason}")]
+    Signing {
+        /// Human-readable reason for the signing failure.
+        reason: String,
+    },
+
     /// JSON serialization of a verdict or command failed.
     #[error("serialization failed: {reason}")]
     Serialization {
@@ -61,7 +68,7 @@ pub enum ValidatorError {
 pub struct ValidatorConfig {
     profile: RobotProfile,
     trusted_keys: HashMap<String, VerifyingKey>,
-    signing_key: SigningKey,
+    signing_key: invariant_core::keys::SigningIdentity,
     signer_kid: Arc<str>,
     /// Pre-computed profile name, stored as `Arc<str>` so cloning on the
     /// hot path is a reference-count bump instead of a heap allocation.
@@ -90,7 +97,7 @@ impl ValidatorConfig {
     pub fn new(
         profile: RobotProfile,
         trusted_keys: HashMap<String, VerifyingKey>,
-        signing_key: SigningKey,
+        signing_key: impl Into<invariant_core::keys::SigningIdentity>,
         signer_kid: String,
     ) -> Result<Self, ValidatorError> {
         profile.validate()?;
@@ -103,7 +110,7 @@ impl ValidatorConfig {
         Ok(Self {
             profile,
             trusted_keys,
-            signing_key,
+            signing_key: signing_key.into(),
             signer_kid: signer_kid.into(),
             profile_name,
             profile_hash,
@@ -512,8 +519,12 @@ impl ValidatorConfig {
                 reason: e.to_string(),
             })?;
 
-        use ed25519_dalek::Signer;
-        let signature = self.signing_key.sign(&verdict_json);
+        let signature =
+            self.signing_key
+                .sign(&verdict_json)
+                .map_err(|e| ValidatorError::Signing {
+                    reason: e.to_string(),
+                })?;
 
         Ok(SignedVerdict {
             verdict: verdict.clone(),
@@ -652,6 +663,7 @@ mod tests {
     use crate::models::authority::{Operation, Pca};
     use crate::models::command::{CommandAuthority, EndEffectorPosition, JointState};
     use crate::models::profile::*;
+    use ed25519_dalek::SigningKey;
     use invariant_core::time::Timestamp;
     use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use std::collections::BTreeSet;
