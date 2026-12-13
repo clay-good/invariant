@@ -105,6 +105,16 @@ jobs:
           --features invariant-protocol/os-keyring,invariant-firewall/os-keyring
           --lib -- os_keyring
 
+  yubihsm:
+    # spec-v11 4.1: YubiHsmKeyStore against the yubihsm crate's software
+    # MockHSM (on-device key generation and Ed25519 signing).
+    name: YubiHSM (MockHSM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p invariant-protocol --features yubihsm-mockhsm --lib -- keys
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest

@@ -82,7 +82,10 @@ pub fn run(args: &KeygenArgs) -> i32 {
         StoreKind::Tpm => {
             Some("TPM 2.0 backend not yet implemented — requires tss-esapi crate and TPM hardware")
         }
-        StoreKind::YubiHsm => Some("YubiHSM 2 backend not yet implemented"),
+        StoreKind::YubiHsm => Some(
+            "keys generate cannot create YubiHSM keys — generate the Ed25519 key on the device \
+             (yubihsm-shell) and load it with the yubihsm key store",
+        ),
     } {
         eprintln!("error: key store unavailable: {reason}");
         return 2;

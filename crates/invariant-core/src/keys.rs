@@ -603,49 +603,9 @@ impl KeyStore for TpmKeyStore {
 // YubiHsmKeyStore — YubiHSM 2 backend (Production / Guardian mode)
 // ---------------------------------------------------------------------------
 
-/// YubiHSM 2 hardware security module key store stub.
-///
-/// The YubiHSM is a USB-attached HSM commonly used in server environments.
-/// Keys are generated on-device and signing operations never expose the
-/// private key to the host.
-///
-/// **Status**: Stub implementation. Returns `Unavailable` for all operations.
-/// A full implementation would use the `yubihsm` crate.
-#[derive(Debug)]
-pub struct YubiHsmKeyStore {
-    kid: String,
-}
+mod hsm;
 
-impl YubiHsmKeyStore {
-    /// Create a reference to a YubiHSM-stored key.
-    pub fn new(kid: String) -> Self {
-        Self { kid }
-    }
-}
-
-impl KeyStore for YubiHsmKeyStore {
-    fn kid(&self) -> &str {
-        &self.kid
-    }
-
-    fn sign(&self, _payload: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
-        Err(KeyStoreError::Unavailable {
-            reason:
-                "YubiHSM backend not yet implemented — requires yubihsm crate and YubiHSM 2 device"
-                    .into(),
-        })
-    }
-
-    fn verifying_key(&self) -> Result<VerifyingKey, KeyStoreError> {
-        Err(KeyStoreError::Unavailable {
-            reason: "YubiHSM backend not yet implemented".into(),
-        })
-    }
-
-    fn backend_name(&self) -> &str {
-        "yubihsm"
-    }
-}
+pub use hsm::{YubiHsmConfig, YubiHsmKeyStore, YUBIHSM_PASSWORD_ENV};
 
 // ---------------------------------------------------------------------------
 // Factory: create a KeyStore from a backend name
@@ -658,7 +618,8 @@ impl KeyStore for YubiHsmKeyStore {
 /// - `"os-keyring"`: the OS credential manager entry for `kid` (feature
 ///   `os-keyring`).
 /// - `"tpm"`: TPM 2.0 stub (not yet implemented).
-/// - `"yubihsm"`: YubiHSM 2 stub (not yet implemented).
+/// - `"yubihsm"`: YubiHSM 2 via `yubihsm-connector`; `path` is a
+///   [`YubiHsmConfig`] JSON file (feature `yubihsm`).
 pub fn open_key_store(
     backend: &str,
     kid: &str,
@@ -676,7 +637,15 @@ pub fn open_key_store(
         }
         "os-keyring" => Ok(Box::new(OsKeyringStore::open(kid)?)),
         "tpm" => Ok(Box::new(TpmKeyStore::new(kid.to_string()))),
-        "yubihsm" => Ok(Box::new(YubiHsmKeyStore::new(kid.to_string()))),
+        "yubihsm" => {
+            let p = path.ok_or_else(|| KeyStoreError::Unavailable {
+                reason: "yubihsm backend requires a config file path".into(),
+            })?;
+            Ok(Box::new(YubiHsmKeyStore::open(
+                kid,
+                &YubiHsmConfig::load(p)?,
+            )?))
+        }
         other => Err(KeyStoreError::UnsupportedBackend {
             backend: other.to_string(),
         }),
@@ -908,14 +877,6 @@ mod tests {
     }
 
     #[test]
-    fn yubihsm_store_returns_unavailable() {
-        let store = YubiHsmKeyStore::new("hsm-kid".into());
-        assert_eq!(store.backend_name(), "yubihsm");
-        assert!(store.sign(b"x").is_err());
-        assert!(store.verifying_key().is_err());
-    }
-
-    #[test]
     fn open_key_store_file_backend() {
         let kf = gen_key_file();
         let dir = TempDir::new().expect("tempdir");
@@ -933,8 +894,11 @@ mod tests {
         let store = open_key_store("tpm", "k", None).unwrap();
         assert_eq!(store.backend_name(), "tpm");
 
-        let store = open_key_store("yubihsm", "k", None).unwrap();
-        assert_eq!(store.backend_name(), "yubihsm");
+        let err = open_key_store("yubihsm", "k", None).unwrap_err();
+        assert!(
+            err.to_string().contains("requires a config file path"),
+            "{err}"
+        );
     }
 
     #[test]

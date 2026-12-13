@@ -26,12 +26,18 @@ rand.workspace = true
 regex.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+yubihsm = { version = "0.42", optional = true, default-features = false, features = ["http", "passwords"] }
 keyring = { version = "3.6", optional = true, default-features = false, features = ["apple-native", "linux-native", "windows-native"] }
 
 [features]
 # OsKeyringStore over the OS credential manager (macOS Keychain, Linux
 # kernel keyutils, Windows Credential Manager).
 os-keyring = ["dep:keyring"]
+# YubiHsmKeyStore over yubihsm-connector (HTTP).
+yubihsm = ["dep:yubihsm"]
+# Test-only: also builds the yubihsm crate's software MockHSM so the
+# YubiHSM store's tests run without a device.
+yubihsm-mockhsm = ["yubihsm", "yubihsm/mockhsm"]
 # Enables tests/s3_minio.rs, which needs a live S3-compatible endpoint.
 replication-integration = []
 
