@@ -69,6 +69,18 @@ invariant biosynthesis validate \
   --hazard-db-issuer-pub issuer.pub
 ```
 
+Score a homology engine against the acceptance gate on your own labeled
+panel (the curated reference set is not shipped). The gate checks the 95%
+Clopper–Pearson upper bounds, not the point estimates, so with zero errors
+it needs at least 29,956 positives and 2,995 negatives. Exit 0 means the
+gate is met:
+
+```sh
+invariant biosynthesis calibrate-homology --panel panel.json --engine kmer
+# CLI feature `hmmer`, needs phmmer:
+invariant biosynthesis calibrate-homology --panel panel.json --engine hmmer
+```
+
 Inspect a biosynthesis profile:
 
 ```sh

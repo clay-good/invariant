@@ -154,6 +154,9 @@ jobs:
       - run: cargo test -p invariant-biosynthesis --features hmmer --lib -- homology
         env:
           HMMER_AVAILABLE: "1"
+      - run: cargo test -p invariant-firewall --features hmmer --lib -- calibrate
+        env:
+          HMMER_AVAILABLE: "1"
 
   clippy:
     name: Clippy

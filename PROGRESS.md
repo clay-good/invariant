@@ -2441,6 +2441,14 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     - removing `pcrs` from the file is refused (TPM_RC_AUTH_UNAVAILABLE)
     - after a PCR extend, unseal fails with a policy failure
 
+  - **Homology calibration gate fixed (2026-12-13)** — the acceptance
+    gate now uses exact one-sided 95% Clopper–Pearson upper bounds (shared
+    with proof packages; scipy-checked), not point estimates. The minimum
+    passing panel with zero errors is pinned by tests: 29,956 positives and
+    2,995 negatives. `invariant biosynthesis calibrate-homology` runs the
+    gate on an operator-supplied panel with either engine; CI runs it
+    against real `phmmer` (benign proteins). Wiring HMMER into the D1–D6
+    rescreen still waits for a panel that passes this gate.
   - **HMMER homology engine (2026-12-13)** — `HmmerHomologyEngine` in
     [crates/invariant-biosynthesis/src/invariants/homology/hmmer.rs](crates/invariant-biosynthesis/src/invariants/homology/hmmer.rs)
     replaces a stub that returned no matches (fail-open). It runs `phmmer

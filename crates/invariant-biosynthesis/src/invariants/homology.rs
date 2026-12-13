@@ -11,9 +11,11 @@
 //! ## Acceptance gate
 //!
 //! Evaluation against the curated HHS Select Agent reference set with
-//! FN ≤ 1e-4, FP ≤ 1e-3 and published Clopper–Pearson bounds. The k-mer
-//! engine should be benchmarked and either calibrated or replaced with HMMER
-//! before this gate can be met.
+//! FN ≤ 1e-4, FP ≤ 1e-3 on the exact one-sided 95% Clopper–Pearson upper
+//! bounds ([`CalibrationResult::meets_acceptance_gate`]). The k-mer engine
+//! should be benchmarked and either calibrated or replaced with HMMER before
+//! this gate can be met; `invariant biosynthesis calibrate-homology` runs it
+//! on a labeled panel.
 
 use std::collections::HashSet;
 
@@ -192,50 +194,27 @@ impl CalibrationResult {
         self.false_positives as f64 / self.total_negatives as f64
     }
 
-    /// Clopper–Pearson exact 95% confidence interval upper bound for the
-    /// false-negative rate. Uses the beta distribution quantile approximation.
+    /// Exact one-sided 95% Clopper–Pearson upper bound on the
+    /// false-negative rate (1.0 with no positives).
     pub fn fn_rate_upper_95(&self) -> f64 {
-        let n = self.total_positives;
-        let k = n - self.true_positives; // false negatives
-        clopper_pearson_upper(k, n, 0.05)
+        let n = self.total_positives as u64;
+        let k = n - self.true_positives as u64; // false negatives
+        invariant_core::proof_package::clopper_pearson_upper(n, k, 0.95)
     }
 
-    /// Clopper–Pearson exact 95% confidence interval upper bound for the
-    /// false-positive rate.
+    /// Exact one-sided 95% Clopper–Pearson upper bound on the
+    /// false-positive rate (1.0 with no negatives).
     pub fn fp_rate_upper_95(&self) -> f64 {
-        let n = self.total_negatives;
-        let k = self.false_positives;
-        clopper_pearson_upper(k, n, 0.05)
+        let n = self.total_negatives as u64;
+        invariant_core::proof_package::clopper_pearson_upper(n, self.false_positives as u64, 0.95)
     }
 
-    /// Check whether the acceptance gate is met:
-    /// FN ≤ 1e-4, FP ≤ 1e-3 (point estimates).
+    /// Acceptance gate: the 95% upper bounds, not the point estimates, must
+    /// satisfy FN ≤ 1e-4 and FP ≤ 1e-3. With no errors this needs at least
+    /// 29,956 positives and 2,995 negatives; a small panel cannot pass.
     pub fn meets_acceptance_gate(&self) -> bool {
-        self.fn_rate() <= 1e-4 && self.fp_rate() <= 1e-3
+        self.fn_rate_upper_95() <= 1e-4 && self.fp_rate_upper_95() <= 1e-3
     }
-}
-
-/// Clopper–Pearson exact upper confidence bound.
-///
-/// For k successes out of n trials, returns the upper bound of the
-/// (1-alpha) confidence interval. Uses a normal approximation to the
-/// beta quantile for computational simplicity.
-fn clopper_pearson_upper(k: usize, n: usize, alpha: f64) -> f64 {
-    if n == 0 {
-        return 1.0;
-    }
-    if k == n {
-        return 1.0;
-    }
-    // Beta(k+1, n-k) quantile at 1-alpha/2.
-    // Use the normal approximation: mean = (k+1)/(n+2), var = ...
-    let a = (k + 1) as f64;
-    let b = (n - k) as f64;
-    let mean = a / (a + b);
-    let var = (a * b) / ((a + b).powi(2) * (a + b + 1.0));
-    let z = 1.96; // ~97.5th percentile for alpha=0.05
-    let _ = alpha; // used implicitly via z
-    (mean + z * var.sqrt()).min(1.0)
 }
 
 /// Run a calibration of the given engine against positive and negative
@@ -344,7 +323,30 @@ mod tests {
         assert_eq!(result.false_positives, 0);
         assert!(result.fn_rate() < 1e-10);
         assert!(result.fp_rate() < 1e-10);
-        assert!(result.meets_acceptance_gate());
+        // Perfect point estimates, but one sample each proves nothing.
+        assert!(!result.meets_acceptance_gate());
+    }
+
+    #[test]
+    fn acceptance_gate_needs_enough_samples_for_the_upper_bounds() {
+        let gate = |pos: usize, fneg: usize, neg: usize, fpos: usize| {
+            CalibrationResult {
+                total_positives: pos,
+                true_positives: pos - fneg,
+                total_negatives: neg,
+                false_positives: fpos,
+            }
+            .meets_acceptance_gate()
+        };
+        // Zero errors: smallest passing panel is 29,956 / 2,995.
+        assert!(gate(29_956, 0, 2_995, 0));
+        assert!(!gate(29_955, 0, 2_995, 0));
+        assert!(!gate(29_956, 0, 2_994, 0));
+        // Point estimates inside the gate are not enough: 1 FN in 20,000
+        // is 5e-5, but the 95% bound is ~2.4e-4.
+        assert!(!gate(20_000, 1, 10_000, 0));
+        // No data never passes.
+        assert!(!gate(0, 0, 0, 0));
     }
 
     #[test]
@@ -357,26 +359,6 @@ mod tests {
         };
         assert!((result.fn_rate() - 0.001).abs() < 1e-10);
         assert!((result.fp_rate() - 0.001).abs() < 1e-10);
-    }
-
-    #[test]
-    fn clopper_pearson_upper_bound_reasonable() {
-        let upper = clopper_pearson_upper(1, 1000, 0.05);
-        assert!(upper > 0.001);
-        assert!(upper < 0.01);
-    }
-
-    #[test]
-    fn clopper_pearson_zero_successes() {
-        let upper = clopper_pearson_upper(0, 100, 0.05);
-        assert!(upper > 0.0);
-        assert!(upper < 0.1);
-    }
-
-    #[test]
-    fn clopper_pearson_all_successes() {
-        let upper = clopper_pearson_upper(100, 100, 0.05);
-        assert!((upper - 1.0).abs() < 1e-10);
     }
 
     #[test]

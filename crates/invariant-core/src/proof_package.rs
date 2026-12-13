@@ -399,70 +399,121 @@ impl CampaignSummary {
 // Clopper-Pearson exact binomial confidence interval
 // ---------------------------------------------------------------------------
 
-/// Compute the upper bound of the Clopper-Pearson exact binomial confidence
-/// interval for a proportion.
+/// One-sided upper bound of the exact Clopper–Pearson binomial confidence
+/// interval: the largest rate `p` such that observing `k` or fewer events
+/// in `n` trials still has probability at least `1 - confidence`, i.e. the
+/// `confidence` quantile of `Beta(k + 1, n - k)`.
 ///
-/// Given `n` trials and `k` successes (escapes), returns the upper bound
-/// at the given `confidence` level (e.g. 0.95 for 95%).
-///
-/// For k=0, the formula simplifies to: upper = 1 - (1-confidence)^(1/n)
-/// which is the "rule of three" generalization.
-///
-/// For k>0, uses the Beta distribution quantile. We approximate with the
-/// Wilson score interval for simplicity (exact Beta requires a special
-/// function library). For k=0, the exact formula is used.
+/// For `k = 0` this is `1 - (1 - confidence)^(1/n)` (the "rule of three"
+/// generalization). Otherwise the regularized incomplete beta function is
+/// inverted by bisection: the bound matches `scipy.stats.beta.ppf` to
+/// ~1e-8 relative (limited by `ln Γ` cancellation at n ≈ 1e7), not a
+/// normal or Wilson approximation.
 pub fn clopper_pearson_upper(n: u64, k: u64, confidence: f64) -> f64 {
-    if n == 0 {
-        return 1.0; // no data = maximum uncertainty
+    if n == 0 || k >= n {
+        return 1.0; // no data, or every trial an event
     }
-
     let alpha = 1.0 - confidence;
-
     if k == 0 {
-        // Exact formula for k=0: upper = 1 - alpha^(1/n)
-        1.0 - alpha.powf(1.0 / n as f64)
-    } else if k == n {
-        1.0 // all escaped
+        return 1.0 - alpha.powf(1.0 / n as f64);
+    }
+    let (a, b) = ((k + 1) as f64, (n - k) as f64);
+    // I_x(a, b) increases from 0 to 1 on [0, 1]; find I_x = confidence.
+    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    for _ in 0..200 {
+        let mid = 0.5 * (lo + hi);
+        if mid <= lo || mid >= hi {
+            break;
+        }
+        if regularized_incomplete_beta(mid, a, b) < confidence {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    hi
+}
+
+/// Regularized incomplete beta function `I_x(a, b)`, by Lentz's continued
+/// fraction (Numerical Recipes `betai`/`betacf`), using the symmetry
+/// `I_x(a, b) = 1 - I_{1-x}(b, a)` where the fraction converges faster.
+fn regularized_incomplete_beta(x: f64, a: f64, b: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let ln_front = ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * x.ln() + b * (1.0 - x).ln();
+    if x < (a + 1.0) / (a + b + 2.0) {
+        (ln_front.exp() * beta_continued_fraction(x, a, b) / a).clamp(0.0, 1.0)
     } else {
-        // For k>0, use the normal approximation to the Beta distribution.
-        // This is sufficient for large n (which is our use case: n > 10M).
-        // B(k+1, n-k) ≈ Normal(mean, variance)
-        // mean = (k+1) / (n+2)
-        // For the upper bound: mean + z_alpha * sqrt(variance)
-        let p_hat = k as f64 / n as f64;
-        let z = z_score(1.0 - alpha / 2.0);
-        let n_f = n as f64;
-        let denom = 1.0 + z * z / n_f;
-        let center = p_hat + z * z / (2.0 * n_f);
-        let margin = z * (p_hat * (1.0 - p_hat) / n_f + z * z / (4.0 * n_f * n_f)).sqrt();
-        ((center + margin) / denom).min(1.0)
+        (1.0 - ln_front.exp() * beta_continued_fraction(1.0 - x, b, a) / b).clamp(0.0, 1.0)
     }
 }
 
-/// Approximate z-score (quantile of the standard normal distribution).
-///
-/// Uses the rational approximation from Abramowitz and Stegun (26.2.23).
-/// Accurate to ~4.5e-4 for p in [0.5, 1.0).
-fn z_score(p: f64) -> f64 {
-    // For p < 0.5, use symmetry.
-    if p < 0.5 {
-        return -z_score(1.0 - p);
+fn beta_continued_fraction(x: f64, a: f64, b: f64) -> f64 {
+    const TINY: f64 = 1e-300;
+    const EPS: f64 = 1e-15;
+    let (qab, qap, qam) = (a + b, a + 1.0, a - 1.0);
+    let mut c = 1.0;
+    let mut d = 1.0 - qab * x / qap;
+    if d.abs() < TINY {
+        d = TINY;
     }
-    if p >= 1.0 {
-        return f64::INFINITY;
+    d = 1.0 / d;
+    let mut h = d;
+    for m in 1..10_000 {
+        let m = m as f64;
+        let m2 = 2.0 * m;
+        for aa in [
+            m * (b - m) * x / ((qam + m2) * (a + m2)),
+            -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2)),
+        ] {
+            d = 1.0 + aa * d;
+            if d.abs() < TINY {
+                d = TINY;
+            }
+            c = 1.0 + aa / c;
+            if c.abs() < TINY {
+                c = TINY;
+            }
+            d = 1.0 / d;
+            h *= d * c;
+        }
+        // The last factor applied is the odd step's; converged when ~1.
+        if (d * c - 1.0).abs() < EPS {
+            break;
+        }
     }
+    h
+}
 
-    let t = (-2.0 * (1.0 - p).ln()).sqrt();
-
-    // Rational approximation constants (A&S 26.2.23).
-    let c0 = 2.515517;
-    let c1 = 0.802853;
-    let c2 = 0.010328;
-    let d1 = 1.432788;
-    let d2 = 0.189269;
-    let d3 = 0.001308;
-
-    t - (c0 + c1 * t + c2 * t * t) / (1.0 + d1 * t + d2 * t * t + d3 * t * t * t)
+/// `ln Γ(x)` for `x > 0` (Lanczos, g = 7, n = 9; ~1e-15 relative error).
+fn ln_gamma(x: f64) -> f64 {
+    const G: f64 = 7.0;
+    const C: [f64; 9] = [
+        0.999_999_999_999_809_9,
+        676.520_368_121_885_1,
+        -1_259.139_216_722_402_8,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    if x < 0.5 {
+        // Reflection: Γ(x)Γ(1-x) = π / sin(πx).
+        return (std::f64::consts::PI / (std::f64::consts::PI * x).sin()).ln() - ln_gamma(1.0 - x);
+    }
+    let x = x - 1.0;
+    let mut sum = C[0];
+    for (i, &c) in C.iter().enumerate().skip(1) {
+        sum += c / (x + i as f64);
+    }
+    let t = x + G + 0.5;
+    0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + sum.ln()
 }
 
 // ---------------------------------------------------------------------------
@@ -891,24 +942,41 @@ mod tests {
         );
     }
 
-    // -- z-score tests --
+    // -- exact Clopper–Pearson against scipy.stats.beta.ppf(c, k+1, n-k) --
 
     #[test]
-    fn z_score_50_percent_is_zero() {
-        let z = z_score(0.5);
-        assert!(z.abs() < 0.001, "z(0.5) = {z}, should be ~0");
+    fn clopper_pearson_matches_scipy_reference_values() {
+        for (n, k, c, want) in [
+            (10, 1, 0.95, 0.394_163_302_436_504_66),
+            (100, 0, 0.95, 0.029_513_049_607_039_925),
+            (1000, 5, 0.95, 0.010_484_076_911_415_651),
+            (1000, 1, 0.95, 0.004_734_993_575_499_777),
+            (15_000_000, 0, 0.999, 4.605_169_125_608_631_5e-7),
+            (15_000_000, 3, 0.99, 6.696_743_436_807_312e-7),
+            (50, 49, 0.95, 0.998_974_660_132_767_9),
+            (10_240_000, 7, 0.95, 1.283_995_103_145_283e-6),
+        ] {
+            let got = clopper_pearson_upper(n, k, c);
+            // ~1e-8: at n ≈ 1e7, `ln Γ(n)` ≈ 1.5e8 and the difference of
+            // two such terms loses about eight digits.
+            assert!(
+                ((got - want) / want).abs() < 1e-8,
+                "n={n} k={k} c={c}: got {got:e}, scipy {want:e}"
+            );
+        }
     }
 
     #[test]
-    fn z_score_975_is_about_196() {
-        let z = z_score(0.975);
-        assert!((z - 1.96).abs() < 0.01, "z(0.975) = {z}, should be ~1.96");
-    }
-
-    #[test]
-    fn z_score_995_is_about_258() {
-        let z = z_score(0.995);
-        assert!((z - 2.576).abs() < 0.02, "z(0.995) = {z}, should be ~2.576");
+    fn ln_gamma_matches_factorials() {
+        let mut fact = 1.0_f64;
+        for n in 1..30u32 {
+            fact *= n as f64;
+            assert!(
+                (ln_gamma(n as f64 + 1.0) - fact.ln()).abs() < 1e-10,
+                "n={n}"
+            );
+        }
+        assert!((ln_gamma(0.5) - std::f64::consts::PI.sqrt().ln()).abs() < 1e-12);
     }
 
     // -- CampaignSummary tests --
