@@ -133,14 +133,18 @@ or carried forward unchanged from v11. They do not block v12 closure:
    N-13.
 2. **v11 4.2 S3 + webhook witness** — webhook witness DONE 2026-12-13; S3 still DESCOPED → v13. `aws-sdk-s3` +
    `reqwest` integration-tested against MinIO + `httpmock`.
-3. **v11 5.7 / 5.8** — physics property tests, end-to-end proof-loop
-   smoke (the smoke harness exists; expanding to property-based
-   physics coverage is a follow-up).
-4. **Category N wire-shape rows** — CLOSED 2026-05-19. All six bound
-   to libFuzzer targets: N-06 → `fuzz_json_bomb` (new), N-07 →
-   `fuzz_cose_envelope` (new), N-03/N-04/N-05/N-09 → existing
-   `fuzz_command_json` / `fuzz_validate_pipeline` per the map in
-   `fuzz/README.md`.
+3. **v11 5.7 / 5.8** — both DONE: property tests cover all 25 P-checks
+   plus SR1/SR2 (`crates/invariant-robotics/tests/physics_property_*.rs`),
+   and `crates/invariant-cli/tests/proof_loop_smoke.rs` runs the
+   end-to-end proof loop. Since 2026-12-13 P1/P2/P3/P5/P8 are also
+   differentially fuzzed against an independent Python reference (N-05).
+4. **Category N wire-shape rows** — CLOSED. N-04 / N-06 / N-07 are
+   libFuzzer targets (`fuzz_validate_pipeline`, `fuzz_json_bomb`,
+   `fuzz_cose_envelope`); N-03 / N-09 are deterministic harnesses in
+   `crates/invariant-fuzz/src/robotics/protocol/wire.rs`; N-05 is the
+   Rust/Python differential (2026-12-13). The earlier mapping of N-05 to
+   `fuzz_validate_pipeline` was withdrawn: that target only checks for
+   panics.
 
 ---
 
