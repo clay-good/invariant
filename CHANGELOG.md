@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- YubiHSM 2 key store (spec-v11 4.1, `yubihsm` half). With the new
+  `yubihsm` feature, `YubiHsmKeyStore` signs with an on-device Ed25519
+  key through `yubihsm-connector`. `open_key_store("yubihsm", kid,
+  Some(config.json))` reads `{connector_url, auth_key_id, key_id,
+  password_env}`; the password comes from an environment variable, never
+  the file. Each device signature is verified against the key's public
+  half before use (fail closed). Tested against the `yubihsm` crate's
+  MockHSM (`yubihsm-mockhsm` feature, new CI job); a real device test runs
+  with `YUBIHSM_AVAILABLE=1`. Known issue: this opt-in feature pulls
+  `crypto-bigint` 0.5 (RUSTSEC-2026-0387) through yubihsm's ECDSA types.
+  The store only uses on-device Ed25519, and no patched 0.5.x exists.
 - OS keyring key store (spec-v11 4.1, `os-keyring` half). With the new
   `os-keyring` feature, `OsKeyringStore` keeps the Ed25519 seed in the OS
   credential manager (macOS Keychain, Linux kernel keyutils, Windows
@@ -52,6 +63,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   overrides.
 
 ### Changed
+- `YubiHsmKeyStore::new(kid)` (a stub) is replaced by
+  `YubiHsmKeyStore::open(kid, &YubiHsmConfig)`, and `open_key_store` for
+  `yubihsm` now requires a config path. `keys generate --store yubihsm`
+  still exits 2, now pointing at on-device generation.
 - `OsKeyringStore::new(kid)` (a stub that always failed) is replaced by
   `OsKeyringStore::open(kid)`, which loads the key, plus `store` and
   `delete`. Without the `os-keyring` feature these return `Unavailable`.

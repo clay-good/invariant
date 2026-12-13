@@ -2376,6 +2376,22 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     builds are unchanged. `cargo deny --all-features` is clean, and MSRV
     1.86 passes with the feature on. TPM and YubiHSM stay stubs.
 
+  - **YubiHSM key store — spec-v11 4.1 yubihsm half (2026-12-13)** —
+    `YubiHsmKeyStore` in [crates/invariant-core/src/keys/hsm.rs](crates/invariant-core/src/keys/hsm.rs)
+    behind feature `yubihsm` (`yubihsm` 0.42, http + passwords only). It
+    authenticates with a password read from the env var the JSON config
+    names, requires the object to be Ed25519 (`KeyNotFound` otherwise) and
+    verifies every device signature before returning it (`SigningFailed`
+    if it does not verify). Test-only feature `yubihsm-mockhsm` adds the
+    software MockHSM. Tests cover on-device keygen + sign + verify,
+    missing/ECDSA key, unreachable connector, unset password variable and
+    a device switched to another key (fails closed), plus the
+    `YUBIHSM_AVAILABLE=1` hardware test. CI job "YubiHSM (MockHSM)". The
+    feature brings `crypto-bigint` 0.5 (RUSTSEC-2026-0387) through
+    yubihsm's ECDSA types; default `cargo deny` is clean and the advisory
+    is documented in the CHANGELOG. TPM is the remaining stub (needs
+    native `tpm2-tss` + `swtpm`).
+
 ## Notes
 
 - `_from-robotics` and `_from-biosynthesis` are symlinks to the sibling source folders rather than copies. Same effect, no duplicated bytes. Sources remain untouched until Phase 9.
