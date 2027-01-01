@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 
-use invariant_robotics::authority::crypto::sign_pca;
+use invariant_core::authority::crypto::sign_pca_with;
 use invariant_robotics::intent;
 
 #[derive(Args)]
@@ -43,6 +43,8 @@ pub struct TemplateArgs {
     /// Path to the key file for signing.
     #[arg(long, value_name = "KEY_FILE")]
     pub key: PathBuf,
+    #[command(flatten)]
+    pub key_store: crate::key_source::KeyStoreArgs,
     /// Duration override in seconds (default from template).
     #[arg(long)]
     pub duration: Option<f64>,
@@ -59,6 +61,8 @@ pub struct DirectArgs {
     /// Path to the key file for signing.
     #[arg(long, value_name = "KEY_FILE")]
     pub key: PathBuf,
+    #[command(flatten)]
+    pub key_store: crate::key_source::KeyStoreArgs,
     /// Duration in seconds (None = no expiry).
     #[arg(long)]
     pub duration: Option<f64>,
@@ -124,7 +128,7 @@ fn run_template(args: &TemplateArgs) -> i32 {
         }
     };
 
-    sign_and_output(resolved, &args.key)
+    sign_and_output(resolved, &args.key, &args.key_store)
 }
 
 fn run_direct(args: &DirectArgs) -> i32 {
@@ -141,25 +145,22 @@ fn run_direct(args: &DirectArgs) -> i32 {
         }
     };
 
-    sign_and_output(resolved, &args.key)
+    sign_and_output(resolved, &args.key, &args.key_store)
 }
 
-fn sign_and_output(mut resolved: intent::ResolvedIntent, key_path: &std::path::Path) -> i32 {
-    // Load signing key.
-    let kf = match crate::key_file::load_key_file(key_path) {
-        Ok(kf) => kf,
+fn sign_and_output(
+    mut resolved: intent::ResolvedIntent,
+    key_path: &std::path::Path,
+    key_store: &crate::key_source::KeyStoreArgs,
+) -> i32 {
+    let signer = match key_store.load(key_path) {
+        Ok(s) => s,
         Err(e) => {
             eprintln!("error: {e}");
             return 2;
         }
     };
-    let (sk, _vk, kid) = match crate::key_file::load_signing_key(&kf) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 2;
-        }
-    };
+    let kid = signer.kid.clone();
 
     // Set the kid from the loaded key.
     resolved.kid = kid;
@@ -174,7 +175,7 @@ fn sign_and_output(mut resolved: intent::ResolvedIntent, key_path: &std::path::P
     };
 
     // Sign.
-    let signed = match sign_pca(&pca, &sk) {
+    let signed = match sign_pca_with(&pca, &signer.identity) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error: signing failed: {e}");
@@ -222,6 +223,7 @@ mod tests {
                 ops: vec!["actuate:j1".into()],
                 principal: "test".into(),
                 key: PathBuf::from("/nonexistent/key.json"),
+                key_store: Default::default(),
                 duration: None,
             }),
         };
@@ -236,6 +238,7 @@ mod tests {
                 params: vec![],
                 principal: "test".into(),
                 key: PathBuf::from("/nonexistent/key.json"),
+                key_store: Default::default(),
                 duration: None,
             }),
         };

@@ -330,6 +330,101 @@ pub trait KeyStore: Send + Sync + std::fmt::Debug {
 }
 
 // ---------------------------------------------------------------------------
+// SigningIdentity — what a validator or audit logger signs with
+// ---------------------------------------------------------------------------
+
+/// The key a validator, actuator or audit logger signs with: an in-memory
+/// Ed25519 key, or any [`KeyStore`] (OS keyring, TPM-sealed, YubiHSM).
+///
+/// `From<SigningKey>` keeps call sites that hold a raw key unchanged.
+/// Cloning is cheap (the store variant is an `Arc`). Store signatures are
+/// checked against the store's public key before use, so a faulty backend
+/// fails closed.
+// One per validator/logger; boxing the local key would add an indirection
+// to every signature for no measurable memory win.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone)]
+pub enum SigningIdentity {
+    /// A key held in process memory.
+    Local(SigningKey),
+    /// A key held by a key store.
+    Store(std::sync::Arc<dyn KeyStore>),
+}
+
+impl std::fmt::Debug for SigningIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Local(_) => f.write_str("SigningIdentity::Local([REDACTED])"),
+            Self::Store(s) => write!(f, "SigningIdentity::Store({})", s.backend_name()),
+        }
+    }
+}
+
+impl From<SigningKey> for SigningIdentity {
+    fn from(key: SigningKey) -> Self {
+        Self::Local(key)
+    }
+}
+
+impl From<std::sync::Arc<dyn KeyStore>> for SigningIdentity {
+    fn from(store: std::sync::Arc<dyn KeyStore>) -> Self {
+        Self::Store(store)
+    }
+}
+
+impl From<Box<dyn KeyStore>> for SigningIdentity {
+    fn from(store: Box<dyn KeyStore>) -> Self {
+        Self::Store(std::sync::Arc::from(store))
+    }
+}
+
+impl SigningIdentity {
+    /// Sign `message`, returning the 64-byte Ed25519 signature.
+    pub fn sign(&self, message: &[u8]) -> Result<ed25519_dalek::Signature, KeyStoreError> {
+        match self {
+            Self::Local(key) => {
+                use ed25519_dalek::Signer;
+                Ok(key.sign(message))
+            }
+            Self::Store(store) => {
+                let bytes = store.sign(message)?;
+                let sig = ed25519_dalek::Signature::from_slice(&bytes).map_err(|e| {
+                    KeyStoreError::SigningFailed {
+                        reason: format!("{}: malformed signature: {e}", store.backend_name()),
+                    }
+                })?;
+                store
+                    .verifying_key()?
+                    .verify_strict(message, &sig)
+                    .map_err(|_| KeyStoreError::SigningFailed {
+                        reason: format!(
+                            "{}: signature does not verify against the store's public key",
+                            store.backend_name()
+                        ),
+                    })?;
+                Ok(sig)
+            }
+        }
+    }
+
+    /// The matching public key.
+    pub fn verifying_key(&self) -> Result<VerifyingKey, KeyStoreError> {
+        match self {
+            Self::Local(key) => Ok(key.verifying_key()),
+            Self::Store(store) => store.verifying_key(),
+        }
+    }
+
+    /// Backend name: `local` or the store's name.
+    pub fn backend_name(&self) -> &str {
+        match self {
+            Self::Local(_) => "local",
+            Self::Store(store) => store.backend_name(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // FileKeyStore — file-based implementation (Development / Forge mode)
 // ---------------------------------------------------------------------------
 
@@ -556,48 +651,12 @@ impl KeyStore for OsKeyringStore {
 // TpmKeyStore — TPM 2.0 backend (Production / Guardian mode)
 // ---------------------------------------------------------------------------
 
-/// TPM 2.0 hardware security module key store stub.
-///
-/// In production, the signing key is generated inside the TPM and never
-/// leaves the hardware. Signing operations are performed by the TPM.
-///
-/// **Status**: Stub implementation. Returns `Unavailable` for all operations.
-/// A full implementation would use the `tss-esapi` crate for TPM 2.0 access.
-#[derive(Debug)]
-pub struct TpmKeyStore {
-    kid: String,
-}
+mod tpm;
 
-impl TpmKeyStore {
-    /// Create a reference to a TPM-stored key.
-    pub fn new(kid: String) -> Self {
-        Self { kid }
-    }
-}
-
-impl KeyStore for TpmKeyStore {
-    fn kid(&self) -> &str {
-        &self.kid
-    }
-
-    fn sign(&self, _payload: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
-        Err(KeyStoreError::Unavailable {
-            reason:
-                "TPM 2.0 backend not yet implemented — requires tss-esapi crate and TPM hardware"
-                    .into(),
-        })
-    }
-
-    fn verifying_key(&self) -> Result<VerifyingKey, KeyStoreError> {
-        Err(KeyStoreError::Unavailable {
-            reason: "TPM 2.0 backend not yet implemented".into(),
-        })
-    }
-
-    fn backend_name(&self) -> &str {
-        "tpm"
-    }
-}
+pub use tpm::{
+    parse_p256_der_signature, parse_p256_public_key, parse_pcr_list, policy_ref_for,
+    AuthorizedPolicy, SealedKeyFile, TpmKeyStore, MAX_PCR,
+};
 
 // ---------------------------------------------------------------------------
 // YubiHsmKeyStore — YubiHSM 2 backend (Production / Guardian mode)
@@ -617,7 +676,9 @@ pub use hsm::{YubiHsmConfig, YubiHsmKeyStore, YUBIHSM_PASSWORD_ENV};
 /// - `"file"`: Load from a JSON key file at `path` (requires `path`).
 /// - `"os-keyring"`: the OS credential manager entry for `kid` (feature
 ///   `os-keyring`).
-/// - `"tpm"`: TPM 2.0 stub (not yet implemented).
+/// - `"tpm"`: an Ed25519 seed sealed to the TPM; `path` is the sealed
+///   file from [`TpmKeyStore::seal`], whose kid must equal `kid` (feature
+///   `tpm`; the TCTI comes from `TCTI` / `TPM2TOOLS_TCTI`).
 /// - `"yubihsm"`: YubiHSM 2 via `yubihsm-connector`; `path` is a
 ///   [`YubiHsmConfig`] JSON file (feature `yubihsm`).
 pub fn open_key_store(
@@ -636,7 +697,18 @@ pub fn open_key_store(
             Ok(Box::new(store))
         }
         "os-keyring" => Ok(Box::new(OsKeyringStore::open(kid)?)),
-        "tpm" => Ok(Box::new(TpmKeyStore::new(kid.to_string()))),
+        "tpm" => {
+            let p = path.ok_or_else(|| KeyStoreError::Unavailable {
+                reason: "tpm backend requires a sealed key file path".into(),
+            })?;
+            let store = TpmKeyStore::open(p, None)?;
+            if store.kid() != kid {
+                return Err(KeyStoreError::KeyNotFound {
+                    kid: format!("{kid} ({} holds {})", p.display(), store.kid()),
+                });
+            }
+            Ok(Box::new(store))
+        }
         "yubihsm" => {
             let p = path.ok_or_else(|| KeyStoreError::Unavailable {
                 reason: "yubihsm backend requires a config file path".into(),
@@ -869,14 +941,6 @@ mod tests {
     }
 
     #[test]
-    fn tpm_store_returns_unavailable() {
-        let store = TpmKeyStore::new("tpm-kid".into());
-        assert_eq!(store.backend_name(), "tpm");
-        assert!(store.sign(b"x").is_err());
-        assert!(store.verifying_key().is_err());
-    }
-
-    #[test]
     fn open_key_store_file_backend() {
         let kf = gen_key_file();
         let dir = TempDir::new().expect("tempdir");
@@ -891,8 +955,11 @@ mod tests {
 
     #[test]
     fn open_key_store_stubs() {
-        let store = open_key_store("tpm", "k", None).unwrap();
-        assert_eq!(store.backend_name(), "tpm");
+        let err = open_key_store("tpm", "k", None).unwrap_err();
+        assert!(
+            err.to_string().contains("requires a sealed key file path"),
+            "{err}"
+        );
 
         let err = open_key_store("yubihsm", "k", None).unwrap_err();
         assert!(
@@ -973,6 +1040,56 @@ mod tests {
         assert!(matches!(
             OsKeyringStore::open(&kid),
             Err(KeyStoreError::KeyNotFound { .. })
+        ));
+    }
+
+    #[derive(Debug)]
+    struct Lying(SigningKey, SigningKey);
+    impl KeyStore for Lying {
+        fn kid(&self) -> &str {
+            "lying"
+        }
+        // Signs with one key while advertising another.
+        fn sign(&self, payload: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
+            use ed25519_dalek::Signer;
+            Ok(self.0.sign(payload).to_bytes().to_vec())
+        }
+        fn verifying_key(&self) -> Result<VerifyingKey, KeyStoreError> {
+            Ok(self.1.verifying_key())
+        }
+        fn backend_name(&self) -> &str {
+            "lying"
+        }
+    }
+
+    #[test]
+    fn signing_identity_local_and_store_produce_verifiable_signatures() {
+        let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
+        let local = SigningIdentity::from(sk.clone());
+        let store: Box<dyn KeyStore> =
+            Box::new(FileKeyStore::from_signing_key("k".into(), sk.clone()));
+        let store = SigningIdentity::from(store);
+        for id in [&local, &store] {
+            let sig = id.sign(b"m").unwrap();
+            sk.verifying_key().verify_strict(b"m", &sig).unwrap();
+            assert_eq!(id.verifying_key().unwrap(), sk.verifying_key());
+        }
+        assert_eq!(
+            (local.backend_name(), store.backend_name()),
+            ("local", "file")
+        );
+        assert!(!format!("{local:?}").contains(&format!("{:?}", sk.to_bytes())));
+    }
+
+    #[test]
+    fn signing_identity_rejects_a_store_whose_signature_does_not_verify() {
+        let a = SigningKey::generate(&mut UnwrapErr(SysRng));
+        let b = SigningKey::generate(&mut UnwrapErr(SysRng));
+        let id =
+            SigningIdentity::from(std::sync::Arc::new(Lying(a, b)) as std::sync::Arc<dyn KeyStore>);
+        assert!(matches!(
+            id.sign(b"m"),
+            Err(KeyStoreError::SigningFailed { .. })
         ));
     }
 }

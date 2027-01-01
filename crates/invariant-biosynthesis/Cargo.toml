@@ -12,10 +12,12 @@ description = "Biosynthesis safety engine for Invariant: synthesis bundles, D/P/
 
 [features]
 default = []
-hmmer = []
+# HmmerHomologyEngine: runs HMMER's `phmmer` (must be installed).
+hmmer = ["dep:tracing"]
 
 [dependencies]
 invariant-core.workspace = true
+tracing = { workspace = true, optional = true }
 ed25519-dalek.workspace = true
 coset.workspace = true
 sha2.workspace = true

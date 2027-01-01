@@ -2392,6 +2392,101 @@ Tracks execution of [INVARIANT_UNIFICATION_SPEC.md](INVARIANT_UNIFICATION_SPEC.m
     is documented in the CHANGELOG. TPM is the remaining stub (needs
     native `tpm2-tss` + `swtpm`).
 
+  - **TPM key store — spec-v11 4.1 tpm half; v11 4.1 DONE (2026-12-13)** —
+    `TpmKeyStore` in [crates/invariant-core/src/keys/tpm.rs](crates/invariant-core/src/keys/tpm.rs)
+    behind feature `tpm` (`tss-esapi` 7.7, MSRV 1.85). TPM 2.0 has no
+    Ed25519, so this is a sealed-seed design rather than an on-chip key.
+    The seed is a keyed-hash object (fixedTPM, fixedParent, noDA,
+    userWithAuth) under the RSA-2048 owner storage primary, recreated
+    deterministically on each open. Create and unseal use a salted HMAC
+    session with decrypt+encrypt. The sealed file (`invariant-tpm-sealed-ed25519/1`)
+    is created exclusively with mode 0600, and the unsealed seed must
+    derive the recorded public key. Verified locally in a Linux container
+    (`libtss2-dev` + `swtpm`), covering:
+    - seal, open, sign and verify
+    - the file does not contain the seed
+    - no overwrite
+    - a tampered public key fails closed
+    - a corrupted private blob is refused by the TPM (integrity error 0x1df)
+    - a second swtpm cannot load the object
+
+    CLI `keys generate --store tpm` was also tested against swtpm. CI job
+    "TPM (swtpm)" is new. The monitors test that needed an unavailable
+    store now uses a local test double.
+  - **Signing from key stores (2026-12-13)** — `SigningIdentity`
+    (in-memory key or any `KeyStore`, store signatures verified before
+    use) now backs `ValidatorConfig`, `Watchdog`, `AuditLogger` and
+    actuation signing. `robotics validate --key-store
+    {file|os-keyring|tpm|yubihsm}` uses it through
+    [crates/invariant-cli/src/key_source.rs](crates/invariant-cli/src/key_source.rs).
+    Verified:
+    - real macOS Keychain: validate end to end, audit log verifies,
+      mismatched entry refused, forge refused
+    - swtpm: sign with the sealed key; 20 back-to-back runs on one swtpm
+      stay green after flushing the leaked HMAC session
+    - MockHSM: audit log signed on the device verifies
+  - **Key stores for every production signer (2026-12-13)** — `serve`,
+    `intent`, `profile sign` and `assemble` take `--key-store`/`--key-id`
+    (shared `KeyStoreArgs`). `sign_pca_with` / `sign_manifest_with` give
+    byte-identical output to the raw-key paths (Ed25519 is deterministic)
+    and surface store failures as typed errors. Real-Keychain test: intent
+    issues a PCA, profile sign + verify-signature round-trips, and
+    `serve --trust-plane` is refused before binding.
+  - **TPM boot-state binding (2026-12-13)** — `seal_with_pcrs` builds the
+    policy digest in a trial session (`TPM2_PolicyPCR`, empty digest so
+    current values are used), sets it as the sealed object's authPolicy
+    and clears userWithAuth. `open` replays the policy in a salted,
+    parameter-encrypted policy session. Verified on swtpm with PCR 23:
+    - the key unseals while the PCR is unchanged
+    - removing `pcrs` from the file is refused (TPM_RC_AUTH_UNAVAILABLE)
+    - after a PCR extend, unseal fails with a policy failure
+
+  - **v11 5.3 strict profile rules promoted (2026-12-13)** — the
+    advisories were restated as invariants all 34 built-ins meet:
+    - static proximity zones must intersect the workspace
+    - no self or duplicate collision pairs
+    - unique zone and end-effector names
+    The ones the profile format cannot express are dropped, with the
+    reasons noted. TPM rollback revocation of signed policies
+    (`PolicyNV`) is not possible with the safe tss-esapi 7.7 API, and
+    raw FFI would break `forbid(unsafe_code)`.
+  - **TPM policy authority (2026-12-13)** — sealed objects can carry
+    `TPM2_PolicyAuthorize(authority)`, with the digest computed in software
+    from the authority's TPM name. Each authority-signed PCR policy is
+    tried at open, and the TPM verifies the signature. Verified on swtpm
+    with openssl as the offline authority:
+    - a rogue signer is refused
+    - the authorized policy unseals
+    - a PCR change locks the key
+    - a newly signed policy unlocks the same sealed key
+    - a signature made for another key under the same authority is
+      refused (per-key `policyRef`)
+    The CLI workflow (`keygen`, `tpm-policy`, `tpm-authorize`, `validate`
+    signer) is tested end to end.
+  - **Homology calibration gate fixed (2026-12-13)** — the acceptance
+    gate now uses exact one-sided 95% Clopper–Pearson upper bounds (shared
+    with proof packages; scipy-checked), not point estimates. The minimum
+    passing panel with zero errors is pinned by tests: 29,956 positives and
+    2,995 negatives. `invariant biosynthesis calibrate-homology` runs the
+    gate on an operator-supplied panel with either engine; CI runs it
+    against real `phmmer` (benign proteins). Wiring HMMER into the D1–D6
+    rescreen still waits for a panel that passes this gate.
+  - **HMMER homology engine (2026-12-13)** — `HmmerHomologyEngine` in
+    [crates/invariant-biosynthesis/src/invariants/homology/hmmer.rs](crates/invariant-biosynthesis/src/invariants/homology/hmmer.rs)
+    replaces a stub that returned no matches (fail-open). It runs `phmmer
+    --tblout` in a private 0700 scratch directory: reference frames go on
+    stdin, query frames go in a target FASTA, and it keeps the best score
+    per frame. When phmmer is missing, exits non-zero or writes
+    unparseable output, `scan` returns an `hmmer-unavailable` match (fail
+    closed). Also fixed: under `--features hmmer` the
+    `homology_engine_status` check claimed the HMMER engine was in use;
+    the D1–D6 rescreen always uses k-mer. Tests cover tblout parsing,
+    FASTA naming, the fail-closed sentinel, an empty search, and (with
+    `HMMER_AVAILABLE=1`) a mutated benign homolog found while unrelated
+    frames are not. CI job "HMMER engine (phmmer)". HMMER is not packaged
+    for arm64 Debian, so the phmmer test is verified in CI. Wiring HMMER
+    into the rescreen waits on the curated-reference acceptance gate.
+
 ## Notes
 
 - `_from-robotics` and `_from-biosynthesis` are symlinks to the sibling source folders rather than copies. Same effect, no duplicated bytes. Sources remain untouched until Phase 9.

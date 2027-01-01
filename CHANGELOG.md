@@ -8,6 +8,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `invariant robotics validate-profiles --strict` enforces the deferred
+  v11 5.3 consistency rules in a form every correct profile meets:
+  - a static proximity zone must intersect the workspace (otherwise its
+    derating can never fire)
+  - collision pairs may not repeat or link a link to itself
+  - exclusion-zone, proximity-zone and end-effector names must be unique
+  The two advisories the profile cannot express (collision-pair link
+  existence, end-effectors required) are dropped, with the reasons noted.
+  All 34 built-in profiles pass.
+- TPM policy authority (`TPM2_PolicyAuthorize`), so boot-bound keys
+  survive firmware updates. `TpmKeyStore::seal_with_authority` / `keys
+  generate --store tpm --tpm-policy-authority authority.pub.pem` seal
+  under PolicyAuthorize by an offline ECDSA P-256 key.
+  `TpmKeyStore::pcr_policy_digest` / `keys tpm-policy` produce the digest
+  to sign (`openssl dgst -sha256 -sign`), and
+  `TpmKeyStore::authorize_policy` / `keys tpm-authorize` append the
+  signature. Each sealed key carries its own `policyRef`
+  (`SHA-256("invariant/tpm-policy-ref/v1\0" || kid)`), and `tpm-policy
+  --sealed` writes the digest followed by that ref, so a signature for one
+  key cannot open another sealed to the same authority. At open, each
+  signed policy is tried newest first: PolicyPCR,
+  `TPM2_VerifySignature` by the TPM, then PolicyAuthorize. No new crypto
+  dependency; the authority's secret never touches the machine.
+- `invariant biosynthesis calibrate-homology --panel panel.json
+  [--engine kmer|hmmer]` scores a homology engine on a labeled panel and
+  reports FN/FP rates, their 95% upper bounds and the acceptance-gate
+  verdict (exit 0 met, 1 not met, 3 engine error). With HMMER it uses
+  `try_scan`, so a `phmmer` failure aborts the run instead of being scored
+  as a detection. New CLI feature `hmmer`.
+- TPM boot-state binding. `TpmKeyStore::seal_with_pcrs` and `keys
+  generate --store tpm --tpm-pcrs 0,2,4,7` seal under a `TPM2_PolicyPCR`
+  policy over the current SHA-256 PCR values. The sealed object then has
+  userWithAuth clear, so only a policy session whose PCRs still match can
+  unseal it. Sealed files gain an optional `pcrs` field; older files are
+  unchanged and still open.
+- `--key-store` / `--key-id` on `robotics serve`, `intent`, `profile
+  sign` and `assemble`, matching `validate`. `serve --trust-plane` still
+  requires `file`. New `sign_pca_with` and `sign_manifest_with` sign PCAs
+  and proof-package manifests with any `SigningIdentity`.
+- `invariant robotics validate --key-store {file|os-keyring|tpm|yubihsm}`
+  (with `--key-id` for yubihsm) signs verdicts, actuation commands and the
+  audit log with a key store instead of a secret key file. For
+  `os-keyring`, `--key` is the public key file and must match the keyring
+  entry. `--mode forge` still requires `file`. New CLI feature `yubihsm`.
+- `invariant_core::keys::SigningIdentity`: an in-memory key or any
+  `KeyStore`. Store signatures are verified against the store's public key
+  before use.
+- HMMER homology engine. With the `hmmer` feature on
+  `invariant-biosynthesis`, `HmmerHomologyEngine` runs HMMER's `phmmer`
+  as a subprocess (no FFI) and reports query frames whose full-sequence
+  bit score and E-value pass its thresholds. `try_scan` returns errors.
+  `scan` fails closed with an `hmmer-unavailable` match when `phmmer`
+  cannot run. A new CI job tests it against real `phmmer` with benign
+  proteins. The D1–D6 rescreen still uses the k-mer engine, and the
+  curated-reference acceptance gate is still open.
+- TPM 2.0 key store (spec-v11 4.1, `tpm` half). TPM 2.0 has no Ed25519,
+  so with the new `tpm` feature (`tss-esapi` 7.7, needs the native
+  `tpm2-tss` library) `TpmKeyStore::seal` seals the Ed25519 seed to the
+  TPM. The result is a keyed-hash object under the owner storage primary,
+  fixed to that TPM and parent, written as a 0600 JSON file.
+  `TpmKeyStore::open` unseals it and checks the recorded public key. Both
+  run in a salted, parameter-encrypted HMAC session.
+  `invariant keys generate --store tpm` (CLI feature `tpm`) writes the
+  sealed file. A new CI job tests against two `swtpm` instances and
+  checks that the second cannot unseal the first's file. `deny.toml` now
+  allows `Apache-2.0 WITH LLVM-exception` (target-lexicon, a build
+  dependency of tss-esapi).
 - YubiHSM 2 key store (spec-v11 4.1, `yubihsm` half). With the new
   `yubihsm` feature, `YubiHsmKeyStore` signs with an on-device Ed25519
   key through `yubihsm-connector`. `open_key_store("yubihsm", kid,
@@ -63,6 +130,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   overrides.
 
 ### Changed
+- `ValidatorConfig::new`, `Watchdog::new`, `AuditLogger::{new, resume,
+  open_file}` now take `impl Into<SigningIdentity>`; existing callers that
+  pass a `SigningKey` compile unchanged. `build_signed_actuation_command`
+  takes `&SigningIdentity`. New error variants `ValidatorError::Signing`
+  and `AuditError::Signing` report a key store that failed to sign.
+- `ManifestInputs::signing_key` is now `Option<(SigningIdentity, String)>`.
+  New error variants `AuthorityError::SigningFailed` and
+  `ProofPackageError::Signing`. `serve` no longer keeps extra raw copies
+  of the key bytes; the inline `zeroizing` helper it needed is removed
+  (`SigningKey` zeroizes itself on drop).
+- `TpmKeyStore::new(kid)` (a stub) is replaced by `TpmKeyStore::seal` /
+  `TpmKeyStore::open`; `open_key_store("tpm", kid, path)` now requires the
+  sealed file path and checks its kid.
 - `YubiHsmKeyStore::new(kid)` (a stub) is replaced by
   `YubiHsmKeyStore::open(kid, &YubiHsmConfig)`, and `open_key_store` for
   `yubihsm` now requires a config path. `keys generate --store yubihsm`
@@ -79,6 +159,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   determinism guard also forbids `SysRng` and `rand::rng()`.
 
 ### Fixed
+- Clopper–Pearson bounds were approximations labeled exact. The core
+  `proof_package::clopper_pearson_upper` used a Wilson score interval
+  whenever any events occurred, which under-covers for small counts (n=10,
+  k=1: 0.40 versus the exact 0.44). The biosynthesis copy used a normal
+  approximation throughout. Both now share one exact one-sided bound,
+  computed by inverting the regularized incomplete beta function and
+  checked against `scipy.stats.beta.ppf` to 1e-8. Published proof-package
+  bounds with nonzero escapes change slightly; zero-escape bounds were
+  already exact and are unchanged.
+- The homology acceptance gate (`CalibrationResult::meets_acceptance_gate`)
+  checked point estimates, so a panel of one positive and one negative
+  "met" FN ≤ 1e-4. It now requires the 95% upper bounds to meet the gate.
+- The TPM key store never flushed its HMAC session, and leaked the storage
+  primary if starting the session failed. Without a resource manager (a
+  bare `swtpm` or `/dev/tpm0`) each leak held one of the TPM's few
+  transient slots until reset. Both are now flushed on every path.
+- With the `hmmer` feature, `HmmerHomologyEngine::scan` was a stub that
+  returned no matches, so a screen using it would have passed every
+  sequence. The validator's `homology_engine_status` check also claimed
+  "uses HMMER profile-HMM engine" although the rescreen always uses the
+  k-mer engine. It now reports the k-mer engine in every build.
+- The cargo-deny CI job (which checks all features) failed after the
+  YubiHSM key store landed. Its two advisories, RUSTSEC-2026-0387 (opt-in
+  `yubihsm`) and RUSTSEC-2026-0620 (test-only `yubihsm-mockhsm`), are now
+  explicit ignores in `deny.toml`, each with its justification.
 - The cargo-fuzz workspace (`fuzz/`) did not resolve after `invariant-core`
   was published as `invariant-protocol`, so no libFuzzer target had built
   since 0.0.3. It now builds, and a new CI job type-checks it on stable.

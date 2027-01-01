@@ -35,6 +35,13 @@ pub enum AuthorityError {
         max: usize,
     },
 
+    /// The signing key or key store failed to sign a PCA.
+    #[error("signing failed: {reason}")]
+    SigningFailed {
+        /// Why the signing key or key store could not sign.
+        reason: String,
+    },
+
     /// Serialization of a chain element failed.
     #[error("serialization failed: {reason}")]
     SerializationError {

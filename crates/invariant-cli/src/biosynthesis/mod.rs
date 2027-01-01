@@ -36,6 +36,9 @@ enum BiosynthesisSubcommand {
     Campaign(commands::campaign::CampaignArgs),
     /// Evaluate a trace file against a preset rubric set.
     Eval(commands::eval::EvalArgs),
+    /// Score a homology engine on a labeled panel against the acceptance
+    /// gate (95% Clopper-Pearson upper bounds: FN <= 1e-4, FP <= 1e-3).
+    CalibrateHomology(commands::calibrate::CalibrateArgs),
 }
 
 pub fn run(args: BiosynthesisArgs) -> i32 {
@@ -52,5 +55,6 @@ pub fn run(args: BiosynthesisArgs) -> i32 {
         BiosynthesisSubcommand::Adversarial(a) => commands::adversarial::run(&a),
         BiosynthesisSubcommand::Campaign(a) => commands::campaign::run(&a),
         BiosynthesisSubcommand::Eval(a) => commands::eval::run(&a),
+        BiosynthesisSubcommand::CalibrateHomology(a) => commands::calibrate::run(&a),
     }
 }

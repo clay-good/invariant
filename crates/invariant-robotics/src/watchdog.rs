@@ -7,7 +7,6 @@
 // (monotonic millisecond timestamps). No threads, no I/O. The caller
 // (CLI/server layer) is responsible for calling `check()` on a timer.
 
-use ed25519_dalek::SigningKey;
 use invariant_core::time::Timestamp;
 use thiserror::Error;
 
@@ -75,7 +74,7 @@ pub enum WatchdogState {
 pub struct Watchdog {
     timeout_ms: u64,
     safe_stop_profile: SafeStopProfile,
-    signing_key: SigningKey,
+    signing_key: invariant_core::keys::SigningIdentity,
     signer_kid: String,
     state: WatchdogState,
     last_heartbeat_ms: u64,
@@ -114,14 +113,14 @@ impl Watchdog {
     pub fn new(
         timeout_ms: u64,
         safe_stop_profile: SafeStopProfile,
-        signing_key: SigningKey,
+        signing_key: impl Into<invariant_core::keys::SigningIdentity>,
         signer_kid: String,
         now_ms: u64,
     ) -> Self {
         Self {
             timeout_ms,
             safe_stop_profile,
-            signing_key,
+            signing_key: signing_key.into(),
             signer_kid,
             state: WatchdogState::Armed,
             last_heartbeat_ms: now_ms,
@@ -326,6 +325,7 @@ mod tests {
     use crate::authority::crypto::generate_keypair;
     use crate::models::profile::SafeStopStrategy;
     use base64::{engine::general_purpose::STANDARD, Engine};
+    use ed25519_dalek::SigningKey;
     use ed25519_dalek::Verifier;
     use invariant_core::time::Timestamp;
     use rand::{rand_core::UnwrapErr, rngs::SysRng};

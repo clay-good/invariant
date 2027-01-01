@@ -26,6 +26,7 @@ rand.workspace = true
 regex.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+tss-esapi = { version = "7.7", optional = true }
 yubihsm = { version = "0.42", optional = true, default-features = false, features = ["http", "passwords"] }
 keyring = { version = "3.6", optional = true, default-features = false, features = ["apple-native", "linux-native", "windows-native"] }
 
@@ -33,6 +34,9 @@ keyring = { version = "3.6", optional = true, default-features = false, features
 # OsKeyringStore over the OS credential manager (macOS Keychain, Linux
 # kernel keyutils, Windows Credential Manager).
 os-keyring = ["dep:keyring"]
+# TpmKeyStore: Ed25519 seed sealed to a TPM 2.0 (needs the native
+# tpm2-tss library at build time).
+tpm = ["dep:tss-esapi"]
 # YubiHsmKeyStore over yubihsm-connector (HTTP).
 yubihsm = ["dep:yubihsm"]
 # Test-only: also builds the yubihsm crate's software MockHSM so the

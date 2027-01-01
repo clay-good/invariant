@@ -525,9 +525,28 @@ mod tests {
 
     #[test]
     fn hsm_connectivity_fails_with_unavailable_store() {
-        use crate::keys::TpmKeyStore;
-        let store = TpmKeyStore::new("tpm-kid".into());
-        let result = check_hsm_connectivity(&store);
+        use crate::keys::{KeyStore, KeyStoreError};
+        #[derive(Debug)]
+        struct Offline;
+        impl KeyStore for Offline {
+            fn kid(&self) -> &str {
+                "offline"
+            }
+            fn sign(&self, _: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
+                Err(KeyStoreError::Unavailable {
+                    reason: "device unplugged".into(),
+                })
+            }
+            fn verifying_key(&self) -> Result<ed25519_dalek::VerifyingKey, KeyStoreError> {
+                Err(KeyStoreError::Unavailable {
+                    reason: "device unplugged".into(),
+                })
+            }
+            fn backend_name(&self) -> &str {
+                "offline"
+            }
+        }
+        let result = check_hsm_connectivity(&Offline);
         assert!(!result.is_ok());
         assert_eq!(result.action, MonitorAction::RejectAll);
     }

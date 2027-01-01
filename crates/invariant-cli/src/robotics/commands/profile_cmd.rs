@@ -54,6 +54,8 @@ pub enum ProfileAction {
         /// Path to the key file (JSON with `kid` and `secret_key`).
         #[arg(long)]
         key: PathBuf,
+        #[command(flatten)]
+        key_store: crate::key_source::KeyStoreArgs,
     },
     /// Verify a profile's Ed25519 signature.
     VerifySignature {
@@ -76,7 +78,11 @@ pub fn run(args: &ProfileArgs) -> i32 {
         ProfileAction::Validate { profile } => run_validate(profile),
         ProfileAction::Envelopes => run_list_envelopes(),
         ProfileAction::ShowEnvelope { name } => run_show_envelope(name),
-        ProfileAction::Sign { profile, key } => run_sign(profile, key),
+        ProfileAction::Sign {
+            profile,
+            key,
+            key_store,
+        } => run_sign(profile, key, key_store),
         ProfileAction::VerifySignature { profile, key } => run_verify_signature(profile, key),
     }
 }
@@ -175,7 +181,11 @@ fn run_validate(path: &PathBuf) -> i32 {
     }
 }
 
-fn run_sign(profile_path: &Path, key_path: &Path) -> i32 {
+fn run_sign(
+    profile_path: &Path,
+    key_path: &Path,
+    key_store: &crate::key_source::KeyStoreArgs,
+) -> i32 {
     // Load profile.
     let json = match std::fs::read_to_string(profile_path) {
         Ok(s) => s,
@@ -192,21 +202,14 @@ fn run_sign(profile_path: &Path, key_path: &Path) -> i32 {
         }
     };
 
-    // Load key file.
-    let kf = match crate::key_file::load_key_file(key_path) {
-        Ok(kf) => kf,
+    let signer = match key_store.load(key_path) {
+        Ok(s) => s,
         Err(e) => {
             eprintln!("error: {e}");
             return 2;
         }
     };
-    let (signing_key, _vk, kid) = match crate::key_file::load_signing_key(&kf) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 2;
-        }
-    };
+    let kid = signer.kid.clone();
 
     // Clear existing signature fields before computing the canonical form.
     profile.profile_signature = None;
@@ -222,8 +225,13 @@ fn run_sign(profile_path: &Path, key_path: &Path) -> i32 {
     };
 
     // Sign the canonical bytes.
-    use ed25519_dalek::Signer;
-    let signature = signing_key.sign(&canonical);
+    let signature = match signer.identity.sign(&canonical) {
+        Ok(sig) => sig,
+        Err(e) => {
+            eprintln!("error: signing failed: {e}");
+            return 2;
+        }
+    };
     let sig_b64 = STANDARD.encode(signature.to_bytes());
 
     // Write signature back into the profile.
@@ -495,6 +503,7 @@ mod tests {
             action: ProfileAction::Sign {
                 profile: profile_path.clone(),
                 key: key_path.clone(),
+                key_store: Default::default(),
             },
         };
         assert_eq!(run(&sign_args), 0);
@@ -529,6 +538,7 @@ mod tests {
             action: ProfileAction::Sign {
                 profile: profile_path.clone(),
                 key: key_path.clone(),
+                key_store: Default::default(),
             },
         };
         assert_eq!(run(&sign_args), 0);
@@ -572,6 +582,7 @@ mod tests {
             action: ProfileAction::Sign {
                 profile: PathBuf::from("/nonexistent/profile.json"),
                 key: key_path,
+                key_store: Default::default(),
             },
         };
         assert_eq!(run(&args), 2);

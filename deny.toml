@@ -2,12 +2,28 @@
 version = 2
 yanked = "warn"
 unmaintained = "workspace"
+# Both reach the graph only through the opt-in `yubihsm` features of
+# invariant-protocol; default builds do not contain them.
+ignore = [
+    # crypto-bigint 0.5 timing variability, via yubihsm's ECDSA types
+    # (elliptic-curve 0.13). YubiHsmKeyStore only asks the device for
+    # Ed25519 signatures and does no host-side big-integer arithmetic; no
+    # patched 0.5.x exists. Drop once yubihsm moves to elliptic-curve 0.14.
+    { id = "RUSTSEC-2026-0387", reason = "opt-in yubihsm feature; host never runs the affected arithmetic" },
+    # curve25519-dalek 4 AVX-512 scalar multiplication, via ed25519-dalek 2
+    # in yubihsm's MockHSM. Only the test-only `yubihsm-mockhsm` feature
+    # enables it; production uses curve25519-dalek 5.
+    { id = "RUSTSEC-2026-0620", reason = "test-only yubihsm-mockhsm feature" },
+]
 
 [licenses]
 version = 2
 allow = [
     "MIT",
     "Apache-2.0",
+    # Apache-2.0 plus an exception that only adds permissions; used by
+    # target-lexicon, a build dependency of tss-esapi (feature `tpm`).
+    "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",

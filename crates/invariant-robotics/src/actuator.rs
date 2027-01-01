@@ -4,7 +4,6 @@
 // controller verifies the Ed25519 signature before executing any movement.
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use ed25519_dalek::SigningKey;
 use invariant_core::time::Timestamp;
 use serde::Serialize;
 
@@ -34,7 +33,7 @@ pub fn build_signed_actuation_command(
     command_sequence: u64,
     joint_states: &[JointState],
     timestamp: Timestamp,
-    signing_key: &SigningKey,
+    signing_key: &invariant_core::keys::SigningIdentity,
     signer_kid: &str,
 ) -> Result<SignedActuationCommand, ValidatorError> {
     let payload = ActuationPayload {
@@ -49,8 +48,11 @@ pub fn build_signed_actuation_command(
         reason: e.to_string(),
     })?;
 
-    use ed25519_dalek::Signer;
-    let signature = signing_key.sign(&payload_json);
+    let signature = signing_key
+        .sign(&payload_json)
+        .map_err(|e| ValidatorError::Signing {
+            reason: e.to_string(),
+        })?;
 
     Ok(SignedActuationCommand {
         command_hash: command_hash.to_string(),
@@ -83,9 +85,15 @@ mod tests {
         }];
 
         let now = Timestamp::now();
-        let cmd =
-            build_signed_actuation_command("sha256:abc123", 42, &joints, now, &sk, "test-kid")
-                .unwrap();
+        let cmd = build_signed_actuation_command(
+            "sha256:abc123",
+            42,
+            &joints,
+            now,
+            &sk.clone().into(),
+            "test-kid",
+        )
+        .unwrap();
 
         assert_eq!(cmd.command_hash, "sha256:abc123");
         assert_eq!(cmd.command_sequence, 42);
@@ -120,9 +128,15 @@ mod tests {
         }];
 
         let now = Timestamp::now();
-        let cmd =
-            build_signed_actuation_command("sha256:abc123", 42, &joints, now, &sk, "real-kid")
-                .unwrap();
+        let cmd = build_signed_actuation_command(
+            "sha256:abc123",
+            42,
+            &joints,
+            now,
+            &sk.clone().into(),
+            "real-kid",
+        )
+        .unwrap();
 
         // Reconstruct the payload with a different signer_kid.
         let tampered_payload = ActuationPayload {
@@ -153,10 +167,24 @@ mod tests {
         // drift between the two build_signed_actuation_command calls.
         let fixed_ts = invariant_core::time::Timestamp::from_unix(1_000_000_000, 0).unwrap();
 
-        let cmd1 =
-            build_signed_actuation_command("sha256:x", 1, &joints, fixed_ts, &sk, "k").unwrap();
-        let cmd2 =
-            build_signed_actuation_command("sha256:x", 1, &joints, fixed_ts, &sk, "k").unwrap();
+        let cmd1 = build_signed_actuation_command(
+            "sha256:x",
+            1,
+            &joints,
+            fixed_ts,
+            &sk.clone().into(),
+            "k",
+        )
+        .unwrap();
+        let cmd2 = build_signed_actuation_command(
+            "sha256:x",
+            1,
+            &joints,
+            fixed_ts,
+            &sk.clone().into(),
+            "k",
+        )
+        .unwrap();
 
         assert_eq!(cmd1.actuation_signature, cmd2.actuation_signature);
     }
@@ -169,9 +197,15 @@ mod tests {
         let vk = sk.verifying_key();
 
         let fixed_ts = invariant_core::time::Timestamp::from_unix(1_000_000_000, 0).unwrap();
-        let cmd =
-            build_signed_actuation_command("sha256:empty", 0, &[], fixed_ts, &sk, "kid-empty")
-                .unwrap();
+        let cmd = build_signed_actuation_command(
+            "sha256:empty",
+            0,
+            &[],
+            fixed_ts,
+            &sk.clone().into(),
+            "kid-empty",
+        )
+        .unwrap();
 
         assert!(cmd.joint_states.is_empty());
         assert_eq!(cmd.command_hash, "sha256:empty");

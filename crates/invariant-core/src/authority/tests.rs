@@ -274,6 +274,55 @@ mod tests {
         ));
     }
 
+    // ───── crypto::sign_pca_with (key stores) ─────
+
+    #[derive(Debug)]
+    struct BrokenStore(SigningKey);
+    impl crate::keys::KeyStore for BrokenStore {
+        fn kid(&self) -> &str {
+            "broken"
+        }
+        fn sign(&self, _: &[u8]) -> Result<Vec<u8>, crate::keys::KeyStoreError> {
+            Err(crate::keys::KeyStoreError::Unavailable {
+                reason: "device unplugged".into(),
+            })
+        }
+        fn verifying_key(&self) -> Result<ed25519_dalek::VerifyingKey, crate::keys::KeyStoreError> {
+            Ok(self.0.verifying_key())
+        }
+        fn backend_name(&self) -> &str {
+            "broken"
+        }
+    }
+
+    #[test]
+    fn sign_pca_with_a_key_store_matches_sign_pca() {
+        use crate::authority::crypto::sign_pca_with;
+        use crate::keys::{FileKeyStore, KeyStore, SigningIdentity};
+        let (sk, vk) = make_keypair();
+        let pca = make_pca("alice", "k", &["actuate:*"]);
+        let store: Box<dyn KeyStore> =
+            Box::new(FileKeyStore::from_signing_key("k".into(), sk.clone()));
+        let signed = sign_pca_with(&pca, &SigningIdentity::from(store)).unwrap();
+        assert!(verify_signed_pca(&signed, &vk, 0).is_ok());
+        // Ed25519 is deterministic: same envelope as the raw-key path.
+        assert_eq!(signed.raw, sign_pca(&pca, &sk).unwrap().raw);
+    }
+
+    #[test]
+    fn sign_pca_with_a_failing_store_returns_signing_failed() {
+        use crate::authority::crypto::sign_pca_with;
+        let (sk, _) = make_keypair();
+        let id = crate::keys::SigningIdentity::from(
+            Box::new(BrokenStore(sk)) as Box<dyn crate::keys::KeyStore>
+        );
+        let err = sign_pca_with(&make_pca("alice", "k", &["actuate:*"]), &id).unwrap_err();
+        assert!(
+            matches!(&err, AuthorityError::SigningFailed { reason } if reason.contains("unplugged")),
+            "{err:?}"
+        );
+    }
+
     // ───── crypto::sign_pca + verify_signed_pca ─────
 
     #[test]

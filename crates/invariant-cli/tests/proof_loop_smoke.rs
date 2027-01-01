@@ -186,6 +186,7 @@ fn end_to_end_proof_loop_clean_and_tamper_cases() {
         shards,
         output: output.clone(),
         key: Some(key_path),
+        key_store: Default::default(),
         public_key: Some(pub_path),
         metadata: vec!["run=smoke".into()],
         campaign_name: Some("smoke_campaign".into()),
